@@ -95,6 +95,8 @@ npm run dev
 
 - App: `http://localhost:3000`
 - Sandbox demo: `http://localhost:3000/sandbox`
+- Benchmarks page: https://stackcard-one.vercel.app/benchmarks
+- Agents / MCP page: https://stackcard-one.vercel.app/mcp
 - Webhook: `POST /api/webhooks/vibed`
 - Schema: `drizzle/*.sql`, applied idempotently with `npm run db:migrate` when `DATABASE_URL` is set
 
@@ -108,7 +110,7 @@ Reproduce with:
 npm run benchmark
 ```
 
-Every value below is measured by `npm run benchmark` (run 2026-12-28T19:11:15.619Z) and written to `benchmarks/latest.json` and `benchmarks/BENCHMARK_REPORT.md`. No numbers are fabricated. Part A makes live Relay v3 network requests; Part B runs 1,000 labeled cases (1,649 webhook deliveries) through the real HMAC-SHA256 verifier and Spend Guard engine with an in-process freeze mock.
+Every value below is measured by `npm run benchmark` (run 2026-12-28T19:11:15.619Z) and written to `benchmarks/latest.json` and `benchmarks/BENCHMARK_REPORT.md`. No numbers are fabricated. Part A makes live Relay v3 network requests; Part B runs 1,000 labeled cases (1,649 webhook deliveries) through the real HMAC-SHA256 verifier and Spend Guard engine with an in-process freeze mock. The same numbers render live at [stackcard-one.vercel.app/benchmarks](https://stackcard-one.vercel.app/benchmarks).
 
 ### Part A — Live 8-chain Relay v3 onboarding (`EXACT_OUTPUT`, $15.34 Solana USDC)
 
@@ -164,7 +166,7 @@ Timings are CPU-local and exclude network, Postgres, and Vibed freeze RTT. Full 
 
 ## Zero-trust MCP server (`stackcard-mcp`)
 
-`stackcard-mcp` is a stdio Model Context Protocol server so coding agents (Claude Code, Cursor, Hermes) can quote funding, request bounded virtual cards, inspect Spend Guard status, and trigger an emergency freeze without ever seeing raw PAN or CVV.
+`stackcard-mcp` is a stdio Model Context Protocol server so coding agents (Claude Code, Cursor, Hermes) can quote funding, request bounded virtual cards, inspect Spend Guard status, and trigger an emergency freeze without ever seeing raw PAN or CVV. See the live page at [stackcard-one.vercel.app/mcp](https://stackcard-one.vercel.app/mcp).
 
 | Tool | Purpose |
 |---|---|
