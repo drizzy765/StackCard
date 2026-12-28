@@ -1,14 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import type {
   GuardRulesPayload,
   GuardStateResponse,
   WebhookAuditEntry,
   WebhookAuditResponse,
 } from "@/lib/api-types";
-import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
+import { apiErrorMessage, isClientApiError, stackcardApi } from "@/lib/client/api";
 import {
   DEFAULT_MICRO_PROBE_THRESHOLD_USD,
   DEFAULT_VELOCITY_MAX_TX,
@@ -26,7 +33,13 @@ import {
   shorten,
 } from "@/lib/display";
 import { Alert, Pill, Spinner, type PillTone } from "@/components/ui";
-import { IconClose, IconPlus, IconRefresh, IconShield } from "@/components/icons";
+import {
+  IconCard,
+  IconClose,
+  IconPlus,
+  IconRefresh,
+  IconShield,
+} from "@/components/icons";
 import { useSession } from "@/components/session";
 
 function decisionTone(decision: WebhookAuditEntry["decision"]): PillTone {
@@ -241,6 +254,9 @@ export function SpendGuardView() {
   const [guardState, setGuardState] = useState<GuardStateResponse | null>(null);
   const [guardLoading, setGuardLoading] = useState(false);
   const [guardError, setGuardError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [verifiedCardId, setVerifiedCardId] = useState<string | null>(null);
+  const lookupRequestRef = useRef(0);
 
   const [perTransactionCap, setPerTransactionCap] = useState("25");
   const [dailyCap, setDailyCap] = useState("50");
@@ -288,16 +304,38 @@ export function SpendGuardView() {
     async (cardId: string) => {
       const id = cardId.trim();
       if (!id) return;
+      const requestId = ++lookupRequestRef.current;
       setGuardLoading(true);
       setGuardError(null);
+      setSaveError(null);
       setSaveMessage(null);
+      setNotFound(false);
+      setVerifiedCardId(null);
+      setGuardState(null);
       try {
         const state = await stackcardApi.getGuard(apiBase, id);
+        if (requestId !== lookupRequestRef.current) return;
         applyGuardState(state);
+        setVerifiedCardId(id);
+        setNotFound(false);
       } catch (error) {
-        setGuardError(apiErrorMessage(error));
+        if (requestId !== lookupRequestRef.current) return;
+        setGuardState(null);
+        setVerifiedCardId(null);
+        if (
+          isClientApiError(error, "card_not_found") ||
+          (isClientApiError(error) && error.status === 404)
+        ) {
+          setNotFound(true);
+          setGuardError(null);
+        } else {
+          setNotFound(false);
+          setGuardError(apiErrorMessage(error));
+        }
       } finally {
-        setGuardLoading(false);
+        if (requestId === lookupRequestRef.current) {
+          setGuardLoading(false);
+        }
       }
     },
     [apiBase, applyGuardState],
@@ -306,17 +344,27 @@ export function SpendGuardView() {
   useEffect(() => {
     if (!ready || !activeCardId) {
       setGuardState(null);
+      setVerifiedCardId(null);
+      setNotFound(false);
       return;
     }
+    setGuardState(null);
+    setVerifiedCardId(null);
+    setNotFound(false);
     void loadGuard(activeCardId);
   }, [ready, activeCardId, loadGuard]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !verifiedCardId) {
+      setAudit(null);
+      setAuditError(null);
+      return;
+    }
+    const cardId = verifiedCardId;
     let cancelled = false;
     async function poll() {
       try {
-        const result = await stackcardApi.getAudit(apiBase, activeCardId ?? undefined);
+        const result = await stackcardApi.getAudit(apiBase, cardId);
         if (cancelled) return;
         setAudit(result);
         setAuditError(null);
@@ -331,7 +379,7 @@ export function SpendGuardView() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [ready, apiBase, activeCardId]);
+  }, [ready, apiBase, verifiedCardId]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 10000);
@@ -352,7 +400,14 @@ export function SpendGuardView() {
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeCardId || saving) return;
+    if (
+      !activeCardId ||
+      verifiedCardId !== activeCardId ||
+      !guardState ||
+      saving
+    ) {
+      return;
+    }
     const perTx = Number(perTransactionCap);
     const daily = dailyCap.trim() === "" ? null : Number(dailyCap);
     const lifetime = Number(lifetimeCap);
@@ -424,7 +479,11 @@ export function SpendGuardView() {
 
   const entries = audit?.entries ?? [];
   const summary = audit?.summary;
-  const activeRules = guardState?.rules ?? DEFAULT_GUARD_RULES;
+  const hasVerifiedCard = Boolean(
+    activeCardId && verifiedCardId === activeCardId && guardState,
+  );
+  const activeRules =
+    hasVerifiedCard && guardState ? guardState.rules : DEFAULT_GUARD_RULES;
 
   return (
     <div className="guard-page">
@@ -471,7 +530,8 @@ export function SpendGuardView() {
         </form>
         {!activeCardId ? (
           <p className="field-hint">
-            No virtual card selected yet. You can still follow the live audit log below, or{" "}
+            No virtual card selected yet. Load a virtual card to edit rules and follow its live
+            audit log, or{" "}
             <Link href="/fund" className="text-link">
               issue a virtual card first
             </Link>
@@ -480,7 +540,7 @@ export function SpendGuardView() {
         ) : null}
       </section>
 
-      {activeCardId ? (
+      {activeCardId && hasVerifiedCard ? (
         <div className="guard-grid">
           <section className="surface-panel guard-rules-panel">
             <div className="panel-head">
@@ -822,6 +882,51 @@ export function SpendGuardView() {
             </section>
           </aside>
         </div>
+      ) : activeCardId && notFound ? (
+        <section className="surface-panel empty-state">
+          <span className="empty-icon">
+            <IconCard width={22} height={22} />
+          </span>
+          <h2>Virtual card not found</h2>
+          <p>Check the virtual card ID or issue a new virtual card from Fund &amp; Issue.</p>
+          <div className="button-row">
+            <Link href="/fund" className="btn btn-gold">
+              Issue a Virtual Card
+            </Link>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void loadGuard(activeCardId)}
+            >
+              <IconRefresh width={14} height={14} />
+              Try Again
+            </button>
+          </div>
+        </section>
+      ) : activeCardId && guardLoading ? (
+        <section className="surface-panel loading-state" aria-live="polite">
+          <Spinner size={18} />
+          <div>
+            <strong>Loading Spend Guard…</strong>
+            <p className="field-hint">Checking this virtual card and its saved rules.</p>
+          </div>
+        </section>
+      ) : activeCardId && guardError ? (
+        <section className="surface-panel stack-sm">
+          <Alert tone="danger" title="Couldn't load Spend Guard rules">
+            {guardError}
+          </Alert>
+          <div className="button-row">
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => void loadGuard(activeCardId)}
+            >
+              <IconRefresh width={14} height={14} />
+              Try Again
+            </button>
+          </div>
+        </section>
       ) : (
         <section className="surface-panel guard-empty-panel">
           <span className="bento-icon" aria-hidden="true">
@@ -840,7 +945,7 @@ export function SpendGuardView() {
 
       <ActiveAntiFraudRulesPanel
         rules={activeRules}
-        persisted={Boolean(guardState?.persisted)}
+        persisted={Boolean(hasVerifiedCard && guardState?.persisted)}
       />
 
       <section className="surface-panel audit-panel">
@@ -853,8 +958,15 @@ export function SpendGuardView() {
             </p>
           </div>
           <div className="button-row">
-            <Pill tone={auditError ? "warn" : "accent"} dot>
-              {auditError ? "Reconnecting" : "Live · 3s"}
+            <Pill
+              tone={!verifiedCardId ? "neutral" : auditError ? "warn" : "accent"}
+              dot
+            >
+              {!verifiedCardId
+                ? "Waiting for verified virtual card"
+                : auditError
+                  ? "Reconnecting"
+                  : "Live · 3s"}
             </Pill>
             {audit?.polledAt ? (
               <span className="field-hint mono">Updated {formatTime(audit.polledAt)}</span>

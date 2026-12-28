@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import type { GuardStateResponse } from "@/lib/api-types";
+import { resolveCardForClient } from "@/lib/cards/ownership";
+import { readClientRefCookie } from "@/lib/client-ref";
 import {
   DEFAULT_GUARD_RULES,
   parseGuardRulesInput,
@@ -33,8 +35,24 @@ function defaultState(cardId: string): GuardStateResponse {
   };
 }
 
+function unauthorizedResponse() {
+  return errorResponse(
+    buildError(
+      401,
+      "unauthorized",
+      "A virtual card client reference cookie is required.",
+    ),
+  );
+}
+
+function cardNotFoundResponse() {
+  return errorResponse(
+    buildError(404, "card_not_found", "Virtual card not found."),
+  );
+}
+
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
@@ -45,7 +63,16 @@ export async function GET(
     );
   }
 
-  const card = await getRuntimeWebhookStore().getCard(cardId);
+  const clientRef = readClientRefCookie(request);
+  if (!clientRef) {
+    return unauthorizedResponse();
+  }
+  const resolved = await resolveCardForClient(cardId, clientRef);
+  if (!resolved) {
+    return cardNotFoundResponse();
+  }
+
+  const card = resolved.state;
   const response = card
     ? {
         ok: true as const,
@@ -76,6 +103,15 @@ export async function PUT(
     return errorResponse(
       buildError(400, "virtual_card_id_required", "Virtual card id is required."),
     );
+  }
+
+  const clientRef = readClientRefCookie(request);
+  if (!clientRef) {
+    return unauthorizedResponse();
+  }
+  const resolved = await resolveCardForClient(cardId, clientRef);
+  if (!resolved) {
+    return cardNotFoundResponse();
   }
 
   const parsed = await readJsonObject(request);
