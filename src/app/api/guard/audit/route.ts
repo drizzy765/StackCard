@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import type { WebhookAuditResponse } from "@/lib/api-types";
+import { resolveCardForClient } from "@/lib/cards/ownership";
+import { readClientRefCookie } from "@/lib/client-ref";
+import { buildError, errorResponse } from "@/lib/http";
 import { getRuntimeWebhookStore } from "@/lib/webhooks/store";
 
 export const runtime = "nodejs";
@@ -9,7 +12,29 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const cardId = url.searchParams.get("cardId")?.trim() || undefined;
   const limitRaw = Number(url.searchParams.get("limit") ?? "100");
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 250) : 100;
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(Math.max(Math.trunc(limitRaw), 1), 250)
+    : 100;
+
+  const clientRef = readClientRefCookie(request);
+  if (!clientRef) {
+    return errorResponse(
+      buildError(
+        401,
+        "unauthorized",
+        "A virtual card client reference cookie is required.",
+      ),
+    );
+  }
+
+  if (cardId) {
+    const resolved = await resolveCardForClient(cardId, clientRef);
+    if (!resolved) {
+      return errorResponse(
+        buildError(404, "card_not_found", "Virtual card not found."),
+      );
+    }
+  }
 
   const entries = await getRuntimeWebhookStore().listAudit({ cardId, limit });
 

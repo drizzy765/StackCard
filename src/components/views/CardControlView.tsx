@@ -765,7 +765,7 @@ export function CardControlView() {
                   </span>
                 </div>
                 <div className="meta-cell">
-                  <span className="meta-label">Client ref</span>
+                  <span className="meta-label">Reference (auto-generated)</span>
                   <span className="meta-value mono">{card.client_ref ?? clientRef}</span>
                 </div>
                 <div className="meta-cell">

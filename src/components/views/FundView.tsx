@@ -11,8 +11,19 @@ import type {
   QuoteResponse,
   SourceChainId,
 } from "@/lib/api-types";
-import { isValidNonZeroAddressForVm } from "@/lib/addresses";
+import { validateRefundAddress } from "@/lib/addresses";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
+import {
+  FUNDING_CHAIN_OPTIONS,
+  HIGH_FEE_WARNING_PERCENT,
+  findFundingChainOption,
+  liveQuoteFeePercent,
+  type FundingChainId,
+} from "@/lib/funding-chains";
+import {
+  standardFirstLoadLabel,
+  standardFirstLoadMinimumUsd,
+} from "@/lib/pricing-rules";
 import {
   formatEta,
   formatUsd,
@@ -33,33 +44,10 @@ import {
 } from "@/components/icons";
 import { useSession } from "@/components/session";
 
-type FundingChainId =
-  | "base"
-  | "arbitrum"
-  | "polygon"
-  | "ethereum"
-  | "tron"
-  | "solana";
 type BridgeChainId = Exclude<FundingChainId, "solana">;
 type TierId = "online" | "standard";
 type StepStage = "waiting" | "confirming" | "settled" | "failed";
 type StepState = "done" | "active" | "pending" | "error";
-
-const FUNDING_CHAINS: Array<{
-  id: FundingChainId;
-  name: string;
-  symbol: "USDC" | "USDT";
-  monogram: string;
-  note: string;
-  vm: "evm" | "tvm" | null;
-}> = [
-  { id: "base", name: "Base", symbol: "USDC", monogram: "B", note: "Low-fee L2", vm: "evm" },
-  { id: "arbitrum", name: "Arbitrum", symbol: "USDC", monogram: "A", note: "Low-fee L2", vm: "evm" },
-  { id: "polygon", name: "Polygon", symbol: "USDC", monogram: "P", note: "PoS", vm: "evm" },
-  { id: "ethereum", name: "Ethereum", symbol: "USDC", monogram: "E", note: "L1", vm: "evm" },
-  { id: "tron", name: "TRON", symbol: "USDT", monogram: "T", note: "TRC-20", vm: "tvm" },
-  { id: "solana", name: "Solana", symbol: "USDC", monogram: "S", note: "Direct", vm: null },
-];
 
 const AMOUNT_PRESETS = [10, 25, 50, 100];
 const E164_RE = /^\+[1-9]\d{7,14}$/;
@@ -164,18 +152,21 @@ export function FundView() {
 
   const idempotencyKeyRef = useRef<string | null>(null);
 
-  const chain = FUNDING_CHAINS.find((entry) => entry.id === sourceChain) ?? FUNDING_CHAINS[0]!;
-  const isDirect = sourceChain === "solana";
+  const chain = findFundingChainOption(sourceChain) ?? FUNDING_CHAIN_OPTIONS[0]!;
+  const isDirect = chain.isDirect;
+  const tierLabel = tier === "standard" ? "Standard Virtual Card" : "Online Virtual Card";
   const tierInfo: PricingTier = pricing?.tiers[tier] ?? FALLBACK_TIERS[tier];
   const minLoad =
-    tier === "standard" ? Math.max(tierInfo.topup_min_usd, 10) : tierInfo.topup_min_usd;
+    tier === "standard"
+      ? standardFirstLoadMinimumUsd(tierInfo.topup_min_usd)
+      : tierInfo.topup_min_usd;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const tierParam = params.get("tier");
     if (tierParam === "online" || tierParam === "standard") setTier(tierParam);
     const chainParam = params.get("chain");
-    if (chainParam && FUNDING_CHAINS.some((entry) => entry.id === chainParam)) {
+    if (chainParam && findFundingChainOption(chainParam as FundingChainId)) {
       setSourceChain(chainParam as FundingChainId);
     }
   }, []);
@@ -221,10 +212,19 @@ export function FundView() {
   const refundValue = refundTo.trim();
   const refundRequired = !isDirect;
   const refundMissing = refundRequired && refundValue.length === 0;
+  const refundValidation =
+    refundRequired && chain.vm ? validateRefundAddress(chain.vm, refundValue) : null;
+  const refundChecksumInvalid =
+    refundValidation !== null &&
+    !refundValidation.ok &&
+    refundValidation.reason === "checksum";
   const refundInvalid =
     refundRequired &&
     refundValue.length > 0 &&
-    (!chain.vm || !isValidNonZeroAddressForVm(chain.vm, refundValue));
+    (refundValidation === null || !refundValidation.ok);
+  const normalizedRefund = refundValidation?.ok
+    ? refundValidation.normalized
+    : refundValue;
 
   const canSubmit =
     ready &&
@@ -234,6 +234,23 @@ export function FundView() {
     !(tier === "standard" && !E164_RE.test(phone.trim())) &&
     !refundInvalid &&
     !refundMissing;
+
+  let submitDisabledReason: string | null = null;
+  if (!ready) {
+    submitDisabledReason = "Loading your session…";
+  } else if (!amountValid) {
+    submitDisabledReason = "Enter a load amount to continue.";
+  } else if (belowMin) {
+    submitDisabledReason = `${tierLabel} needs at least ${formatUsd(minLoad)} loaded.`;
+  } else if (tier === "standard" && !E164_RE.test(phone.trim())) {
+    submitDisabledReason = "Enter a mobile number in E.164 (+14155550123) to continue.";
+  } else if (refundMissing) {
+    submitDisabledReason = `Add a refund address on ${chain.name} to continue.`;
+  } else if (refundChecksumInvalid) {
+    submitDisabledReason = "Address checksum looks wrong — paste again or use lowercase.";
+  } else if (refundInvalid) {
+    submitDisabledReason = `Enter a valid non-zero refund address on ${chain.name} to continue.`;
+  }
 
   const effectiveStatus = paymentStatus?.status ?? payment?.status ?? null;
   const cardId = paymentStatus?.card_id ?? payment?.card_id ?? null;
@@ -370,7 +387,12 @@ export function FundView() {
       setPaymentStatus(created.payment);
       setSubmitting(false);
       if (sourceChain !== "solana") {
-        await requestQuote(created.payment, sourceChain, chain.symbol, refundValue);
+        await requestQuote(
+          created.payment,
+          sourceChain as BridgeChainId,
+          chain.symbol,
+          normalizedRefund,
+        );
       }
     } catch (error) {
       setPaymentError(apiErrorMessage(error));
@@ -390,7 +412,6 @@ export function FundView() {
     idempotencyKeyRef.current = null;
   }
 
-  const tierLabel = tier === "standard" ? "Standard Virtual Card" : "Online Virtual Card";
   const depositValue = isDirect ? payment?.pay_address ?? null : quote?.depositAddress ?? null;
 
   return (
@@ -422,25 +443,67 @@ export function FundView() {
               Origin chain &amp; token
             </span>
             <div className="chain-grid" role="group" aria-label="Origin chain and token">
-              {FUNDING_CHAINS.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className="chain-option"
-                  aria-pressed={sourceChain === entry.id}
-                  onClick={() => setSourceChain(entry.id)}
-                >
-                  <span className="chain-monogram mono" aria-hidden="true">
-                    {entry.monogram}
-                  </span>
-                  <span className="chain-option-copy">
-                    <span className="chain-option-title">
-                      {entry.name} · {entry.symbol}
+              {FUNDING_CHAIN_OPTIONS.map((entry) => {
+                const liveQuote =
+                  !entry.isDirect && quote && quote.source.id === entry.id ? quote : null;
+                const displayedFeePercent = liveQuote
+                  ? liveQuoteFeePercent(liveQuote)
+                  : entry.feePercent;
+                const displayedFeeLabel =
+                  displayedFeePercent === null ? null : `${displayedFeePercent}%`;
+                const displayedAmount = liveQuote
+                  ? `${liveQuote.source.amount.formatted} ${liveQuote.source.token.symbol}`
+                  : entry.sourceAmountLabel;
+                const displayedSource = liveQuote ? "live Relay quote" : entry.sourceLabel;
+                const feeWarning =
+                  displayedFeePercent !== null &&
+                  displayedFeePercent > HIGH_FEE_WARNING_PERCENT;
+                const warningLine = feeWarning
+                  ? `${liveQuote ? liveQuote.source.name : entry.name} route costs ${displayedFeeLabel} in bridge fees`
+                  : null;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    data-chain-id={entry.id}
+                    className={`chain-option${feeWarning ? " chain-option-warning" : ""}`}
+                    aria-pressed={sourceChain === entry.id}
+                    onClick={() => setSourceChain(entry.id)}
+                  >
+                    <span className="chain-monogram mono" aria-hidden="true">
+                      {entry.monogram}
                     </span>
-                    <span className="chain-option-sub">{entry.note}</span>
-                  </span>
-                </button>
-              ))}
+                    <span className="chain-option-copy">
+                      <span className="chain-option-title-row">
+                        <span className="chain-option-title">
+                          {entry.name} · {entry.symbol}
+                        </span>
+                        {entry.recommended ? (
+                          <span className="chain-option-badge">Recommended</span>
+                        ) : null}
+                      </span>
+                      <span className="chain-option-sub">{entry.note}</span>
+                      {entry.isDirect ? (
+                        <span className="chain-option-meta">
+                          Direct Solana USDC · no bridge fee
+                        </span>
+                      ) : (
+                        <>
+                          <span className="chain-option-meta mono">
+                            {`Fee ${displayedFeeLabel ?? "—"} · Amount ${displayedAmount ?? "—"}`}
+                          </span>
+                          <span className="chain-option-source mono">
+                            {`Source: ${displayedSource}`}
+                          </span>
+                        </>
+                      )}
+                      {warningLine ? (
+                        <span className="chain-option-warning-line">{warningLine}</span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -498,8 +561,9 @@ export function FundView() {
                           : ""}
                       </span>
                       <span>
-                        Min load{" "}
-                        {formatUsd(standard ? Math.max(info.topup_min_usd, 10) : info.topup_min_usd)}
+                        {standard
+                          ? standardFirstLoadLabel(info.topup_min_usd)
+                          : `Minimum load ${formatUsd(info.topup_min_usd)}`}
                       </span>
                       <span>No KYC · {standard ? "E.164 phone only" : "no phone needed"}</span>
                     </span>
@@ -518,7 +582,11 @@ export function FundView() {
             <div className="field">
               <label className="field-label" htmlFor="load-amount">
                 <span>Load amount (USD)</span>
-                <span className="field-hint-inline">Minimum {formatUsd(minLoad)}</span>
+                <span className="field-hint-inline">
+                  {tier === "standard"
+                    ? standardFirstLoadLabel(tierInfo.topup_min_usd)
+                    : `Minimum ${formatUsd(minLoad)}`}
+                </span>
               </label>
               <div className="amount-row">
                 <div className="input-prefixed">
@@ -576,6 +644,11 @@ export function FundView() {
                   {estimatedTotal !== null ? formatUsd(estimatedTotal) : "—"}
                 </span>
               </div>
+              <p className="field-hint estimate-bridge-note">
+                {quote
+                  ? `Estimated total excludes the ~${formatUsd(quote.fees.totalUsd, { precise: true })} Relay bridge fee shown in the quote.`
+                  : "Estimated total excludes the Relay bridge fee shown in the live quote."}
+              </p>
             </div>
 
             {tier === "standard" ? (
@@ -632,7 +705,7 @@ export function FundView() {
                   className="input mono"
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={sourceChain === "tron" ? "T… TRON address" : "0x… EVM address"}
+                  placeholder={chain.vm === "tvm" ? "T… TRON address" : "0x… EVM address"}
                   value={refundTo}
                   onChange={(event) => setRefundTo(event.target.value)}
                   aria-invalid={refundInvalid || refundMissing}
@@ -642,9 +715,13 @@ export function FundView() {
                     Enter a refund address on {chain.name}. Relay requires it for every
                     deposit-address quote.
                   </span>
+                ) : refundChecksumInvalid ? (
+                  <span className="field-error">
+                    Address checksum looks wrong — paste again or use lowercase.
+                  </span>
                 ) : refundInvalid ? (
                   <span className="field-error">
-                    {sourceChain === "tron"
+                    {chain.vm === "tvm"
                       ? "Enter a valid non-zero TRON address starting with T."
                       : "Enter a valid non-zero 0x EVM address."}
                   </span>
@@ -658,7 +735,7 @@ export function FundView() {
             ) : null}
 
             <div className="inline-meta">
-              <span>Client reference</span>
+              <span>Reference (auto-generated)</span>
               <code className="mono">{clientRef || "…"}</code>
             </div>
           </section>
@@ -669,6 +746,11 @@ export function FundView() {
             </Alert>
           ) : null}
 
+          {!canSubmit && !submitting && submitDisabledReason ? (
+            <p className="field-hint fund-submit-reason" role="status">
+              {submitDisabledReason}
+            </p>
+          ) : null}
           <button type="submit" className="btn btn-gold btn-lg btn-block" disabled={!canSubmit}>
             {submitting ? (
               <>
@@ -687,6 +769,27 @@ export function FundView() {
             Nothing is sent yet. Review the exact amount, fees, and address before transferring
             funds.
           </p>
+          <section className="fund-if-block" aria-labelledby="what-happens-if-title">
+            <h3 className="panel-title panel-title-sm" id="what-happens-if-title">
+              What happens if…
+            </h3>
+            <ul className="fund-if-list">
+              <li>
+                <strong>Bridge reverts</strong> → your refund address receives funds.
+              </li>
+              <li>
+                <strong>Quote fails</strong> → retry; the order stays open and no funds have
+                moved.
+              </li>
+              <li>
+                <strong>Virtual card issuance</strong> → issues on Vibed{" "}
+                <code className="mono">payment.completed</code>.
+              </li>
+              <li>
+                <strong>A tripped rule</strong> → freezes the virtual card instantly.
+              </li>
+            </ul>
+          </section>
         </form>
 
         <aside className="fund-right">
@@ -771,22 +874,30 @@ export function FundView() {
                   <Alert tone="danger" title="Relay quote unavailable">
                     {quoteError}
                   </Alert>
-                  <div className="button-row">
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() =>
-                        requestQuote(
-                          payment,
-                          sourceChain as BridgeChainId,
-                          chain.symbol,
-                          refundValue,
-                        )
-                      }
-                    >
-                      <IconRefresh width={14} height={14} />
-                      Retry Relay Quote
-                    </button>
+                  <div className="quote-error-actions">
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={!refundValidation?.ok || quoting}
+                        onClick={() => {
+                          if (refundValidation?.ok) {
+                            void requestQuote(
+                              payment,
+                              sourceChain as BridgeChainId,
+                              chain.symbol,
+                              refundValidation.normalized,
+                            );
+                          }
+                        }}
+                      >
+                        <IconRefresh width={14} height={14} />
+                        Retry Relay Quote
+                      </button>
+                    </div>
+                    <p className="field-hint">
+                      Your order is open and no funds have moved. Edit the address and retry.
+                    </p>
                   </div>
                   <p className="field-hint">
                     You can still pay Solana USDC directly to the Vibed payment address below.

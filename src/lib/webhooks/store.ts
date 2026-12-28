@@ -23,6 +23,7 @@ export type CardGuardStateSeed = {
   dailySpendUsd?: number;
   dailySpendDate?: string;
   recentTransactionTimestamps?: number[];
+  clientRef?: string | null;
 };
 
 export type FreezeAuditRecord = {
@@ -131,6 +132,7 @@ export interface WebhookStore {
   markProcessed(record: ProcessedWebhookRecord): Promise<"inserted" | "duplicate">;
   releaseProcessed(eventId: string): Promise<void>;
   getCard(cardId: string): Promise<CardGuardState | null>;
+  getCardOwner(cardId: string): Promise<string | null>;
   setRules(cardId: string, rules: GuardRules): Promise<CardGuardState>;
   listCards(): Promise<CardGuardState[]>;
   addSpend(cardId: string, chargeUsd: number): Promise<number>;
@@ -240,6 +242,7 @@ export class MemoryWebhookStore implements WebhookStore {
       cardType: this.cardRecords.get(state.cardId)?.cardType ?? "unknown",
       status: "active",
       frozen: state.frozen,
+      clientRef: state.clientRef ?? this.cardRecords.get(state.cardId)?.clientRef ?? null,
     });
   }
 
@@ -276,6 +279,10 @@ export class MemoryWebhookStore implements WebhookStore {
       rules: cloneRules(card.rules),
       recentTransactionTimestamps: sanitizeTimestamps(card.recentTransactionTimestamps),
     };
+  }
+
+  async getCardOwner(cardId: string): Promise<string | null> {
+    return this.cardRecords.get(cardId)?.clientRef ?? null;
   }
 
   async setRules(cardId: string, rules: GuardRules): Promise<CardGuardState> {
@@ -467,6 +474,7 @@ export class MemoryWebhookStore implements WebhookStore {
       ...input,
       status: input.status ?? existing?.status ?? "active",
       frozen: input.frozen ?? existing?.frozen ?? false,
+      clientRef: input.clientRef ?? existing?.clientRef ?? null,
     });
     const guardCard = this.cards.get(input.vibedCardId);
     if (guardCard && input.frozen !== undefined) {

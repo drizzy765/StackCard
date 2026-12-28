@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { CreatePaymentResponse, PaymentStatusResponse } from "@/lib/api-types";
+import { serializeClientRefCookie } from "@/lib/client-ref";
 import {
   buildError,
   errorResponse,
@@ -150,7 +151,10 @@ export async function POST(request: Request) {
       payment: sanitizePayment(payment),
     };
     return NextResponse.json(response, {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "Set-Cookie": serializeClientRefCookie(clientRef),
+      },
     });
   } catch (error) {
     return errorResponse(mapVibedError(error));
@@ -179,6 +183,7 @@ export async function GET(request: Request) {
       ...(typeof payment.expires_at === "string" ? { expiresAt: payment.expires_at } : {}),
     });
     if (typeof payment.card_id === "string" && payment.card_id) {
+      const intent = await store.getPaymentIntentByVibedId(payment.id);
       await store.upsertCardRecord({
         vibedCardId: payment.card_id,
         mode,
@@ -187,6 +192,7 @@ export async function GET(request: Request) {
             ? payment.card_type
             : "unknown",
         status: "active",
+        clientRef: intent?.clientRef ?? undefined,
       });
       try {
         const pending = await store.getPendingGuardRules(payment.id);

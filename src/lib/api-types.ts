@@ -358,3 +358,11 @@ export type WebhookAuditResponse = {
   };
   polledAt: string;
 };
+
+/* ------------------------------- Site stats ------------------------------ */
+
+export type StatsResponse = {
+  cardsIssued: number;
+  webhookEvents: number;
+  autoFreezes: number;
+};

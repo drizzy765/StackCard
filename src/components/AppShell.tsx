@@ -15,14 +15,31 @@ const NAV_LINKS = [
   { href: "/mcp", label: "Agents / MCP" },
 ];
 
+const SITE_URL = "https://stackcard-one.vercel.app";
+const SHARE_TEXT =
+  "Fund a Solana virtual card from any chain — Spend Guard auto-freezes card-testing and runaway spend. @stackcard";
+const GITHUB_URL = "https://github.com/drizzy765/StackCard";
+
 function Chrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const pathShareUrl =
+    pathname && pathname !== "/" ? `${SITE_URL}${pathname}` : `${SITE_URL}/`;
+  const [shareUrl, setShareUrl] = useState(pathShareUrl);
   const isSandbox = Boolean(pathname?.startsWith("/sandbox"));
+  const voteUrl = process.env.NEXT_PUBLIC_VOTE_URL?.trim();
 
   useEffect(() => {
     setMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    try {
+      setShareUrl(window.location.href || pathShareUrl);
+    } catch {
+      setShareUrl(pathShareUrl);
+    }
+  }, [pathname, pathShareUrl]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -155,6 +172,21 @@ function Chrome({ children }: { children: ReactNode }) {
             <Link href="/sandbox">Sandbox</Link>
             <Link href="/benchmarks">Benchmarks</Link>
             <Link href="/mcp">Agents / MCP</Link>
+            <a
+              href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(SHARE_TEXT)}&url=${encodeURIComponent(shareUrl)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Share on X
+            </a>
+            {voteUrl ? (
+              <a href={voteUrl} target="_blank" rel="noopener noreferrer">
+                Vote for StackCard
+              </a>
+            ) : null}
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
+              GitHub
+            </a>
           </span>
         </div>
       </footer>

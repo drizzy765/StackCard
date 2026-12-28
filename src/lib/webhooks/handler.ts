@@ -85,6 +85,19 @@ async function applyPendingGuardRules(
   }
 }
 
+async function ownerRefForPayment(
+  store: WebhookStore,
+  paymentId: string | null,
+): Promise<string | undefined> {
+  if (!paymentId) return undefined;
+  try {
+    const intent = await store.getPaymentIntentByVibedId(paymentId);
+    return intent?.clientRef ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function handleVibedWebhook(
   input: HandleWebhookInput,
 ): Promise<HandleWebhookResult> {
@@ -334,17 +347,20 @@ export async function handleVibedWebhook(
           ? (event.data.payment as Record<string, unknown>)
           : null;
       const cardTypeRaw = event.data.card_type ?? paymentObject?.card_type;
+      const paymentId = readPaymentId(event.data);
       await input.store.upsertCardRecord({
         vibedCardId: cardId,
         mode: event.livemode === false ? "sandbox" : "live",
         cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
         status: "active",
+        clientRef: await ownerRefForPayment(input.store, paymentId),
       });
-      await applyPendingGuardRules(input.store, readPaymentId(event.data), cardId);
+      await applyPendingGuardRules(input.store, paymentId, cardId);
     }
     auditReasons = ["payment_completed"];
   } else if (event.type === "card.issued") {
     if (cardId) {
+      const paymentId = readPaymentId(event.data);
       await input.store.upsertCardRecord({
         vibedCardId: cardId,
         mode: event.livemode === false ? "sandbox" : "live",
@@ -352,8 +368,9 @@ export async function handleVibedWebhook(
           typeof event.data.card_type === "string" ? event.data.card_type : "unknown",
         status:
           typeof event.data.status === "string" ? event.data.status : "active",
+        clientRef: await ownerRefForPayment(input.store, paymentId),
       });
-      await applyPendingGuardRules(input.store, readPaymentId(event.data), cardId);
+      await applyPendingGuardRules(input.store, paymentId, cardId);
     }
     auditReasons = ["virtual_card_issued"];
   } else if (event.type === "card.failed") {

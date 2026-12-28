@@ -87,7 +87,7 @@ describe("/mcp page", () => {
     const text = decodeMarkup(html);
 
     expect(text).toContain(MCP_RUN_COMMAND);
-    expect(MCP_RUN_COMMAND).toBe("npm run mcp");
+    expect(MCP_RUN_COMMAND).toBe("npm run --silent mcp");
     expect(text).toContain("npm run --silent mcp");
     expect(text).toContain(CLAUDE_CODE_MCP_CONFIG);
     expect(text).toContain(CURSOR_MCP_CONFIG);

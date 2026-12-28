@@ -250,7 +250,7 @@ export const MCP_TOOL_DOCS: McpToolDoc[] = [
   },
 ];
 
-export const MCP_RUN_COMMAND = "npm run mcp";
+export const MCP_RUN_COMMAND = "npm run --silent mcp";
 
 export const MCP_CLAUDE_CLI_COMMAND =
   "claude mcp add stackcard -- npm run --silent mcp";

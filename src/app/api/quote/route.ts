@@ -111,8 +111,8 @@ export async function POST(request: Request) {
       buildError(400, "invalid_refund_to", "refundTo must be a string address."),
     );
   }
-  const refundTo = refundToRaw.trim();
-  if (!isValidNonZeroAddressForVm(source.vm, refundTo)) {
+  const refundToCandidate = refundToRaw.trim();
+  if (!isValidNonZeroAddressForVm(source.vm, refundToCandidate)) {
     return errorResponse(
       buildError(
         400,
@@ -121,6 +121,8 @@ export async function POST(request: Request) {
       ),
     );
   }
+  const refundTo =
+    source.vm === "tvm" ? refundToCandidate : refundToCandidate.toLowerCase();
 
   const userRaw = body.user;
   let user: string | undefined;

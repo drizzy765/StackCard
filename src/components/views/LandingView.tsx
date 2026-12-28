@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import type { PricingResponse, PricingTier } from "@/lib/api-types";
+import type { PricingResponse, PricingTier, StatsResponse } from "@/lib/api-types";
 import { landingVerifiedStats } from "@/lib/benchmarks-view";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
 import { formatUsd } from "@/lib/display";
+import { standardFirstLoadLabel } from "@/lib/pricing-rules";
+import { HERO_PROOF_STATS, SAMPLE_AUDIT_ROWS, relayEtaLabel } from "@/lib/site-stats";
 import { VirtualCard } from "@/components/VirtualCard";
 import {
   IconArrowRight,
@@ -26,12 +28,11 @@ const FUNDING_CHAINS = [
   "Hyperliquid",
 ];
 
-const TEST_COUNT = 205;
-
 export function LandingView() {
   const [pricing, setPricing] = useState<PricingResponse | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricingLoading, setPricingLoading] = useState(true);
+  const [stats, setStats] = useState<StatsResponse | null>(null);
 
   const loadPricing = useCallback(() => {
     setPricingLoading(true);
@@ -53,8 +54,30 @@ export function LandingView() {
     loadPricing();
   }, [loadPricing]);
 
+  useEffect(() => {
+    let cancelled = false;
+    stackcardApi
+      .getStats()
+      .then((result) => {
+        if (!cancelled) setStats(result);
+      })
+      .catch(() => {
+        // Leave the live strip hidden when counts cannot be loaded.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const online: PricingTier | null = pricing?.tiers.online ?? null;
   const standard: PricingTier | null = pricing?.tiers.standard ?? null;
+  const liveStatItems = stats
+    ? [
+        { key: "cardsIssued", label: "Virtual cards issued", value: stats.cardsIssued },
+        { key: "webhookEvents", label: "Webhook events", value: stats.webhookEvents },
+        { key: "autoFreezes", label: "Auto-freezes", value: stats.autoFreezes },
+      ].filter((item) => item.value > 0)
+    : [];
 
   return (
     <div className="landing">
@@ -83,26 +106,22 @@ export function LandingView() {
             </Link>
           </div>
           <dl className="proof-metrics" aria-label="Proof metrics">
-            <div className="proof-metric">
-              <dt>Relay quotes</dt>
-              <dd className="mono">~1s</dd>
-            </div>
-            <div className="proof-metric">
-              <dt>Guard decision</dt>
-              <dd className="mono">&lt;1ms</dd>
-            </div>
-            <div className="proof-metric">
-              <dt>Automated tests</dt>
-              <dd className="mono">{TEST_COUNT} tests passing</dd>
-            </div>
+            {HERO_PROOF_STATS.map((stat) => (
+              <div className="proof-metric" key={stat.label}>
+                <dt>{stat.label}</dt>
+                <dd className="mono">{stat.value}</dd>
+                <span className="proof-metric-source mono">{stat.source}</span>
+              </div>
+            ))}
           </dl>
         </div>
 
         <div className="hero-visual">
           <div className="hero-visual-glow" aria-hidden="true" />
+          <span className="sample-chip sample-chip-hero">Sample card</span>
           <span className="telemetry-pill telemetry-pill-top">
             <span className="status-dot status-dot-emerald" aria-hidden="true" />
-            Settled in ~1s · Relay
+            {`Relay quote ETA ${relayEtaLabel}`}
           </span>
           <VirtualCard showBalance={false} />
           <span className="telemetry-pill telemetry-pill-bottom">
@@ -126,6 +145,29 @@ export function LandingView() {
           Solana settlement
         </span>
       </section>
+
+      {stats ? (
+        <section className="live-stats-strip" aria-label="Live Postgres stats">
+          {liveStatItems.length === 0 ? (
+            <Link href="/fund" className="live-stats-empty">
+              Be the first — fund a virtual card →
+            </Link>
+          ) : (
+            <>
+              <span className="live-stats-label">Live from Postgres</span>
+              <dl className="live-stats-list">
+                {liveStatItems.map((item) => (
+                  <div className="live-stats-item" key={item.key}>
+                    <dt>{item.label}</dt>
+                    <dd className="mono">{item.value}</dd>
+                    <span className="live-stats-source">live from Postgres</span>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+        </section>
+      ) : null}
 
       <section className="verified-strip" aria-label="Verified benchmarks">
         <div className="verified-strip-main">
@@ -244,8 +286,9 @@ export function LandingView() {
               </li>
               <li>
                 <IconCheck width={15} height={15} />
-                First load minimum{" "}
-                {standard ? formatUsd(Math.max(standard.topup_min_usd, 10)) : "—"}
+                {standard
+                  ? standardFirstLoadLabel(standard.topup_min_usd)
+                  : "First load minimum —"}
               </li>
             </ul>
             <Link href="/fund?tier=standard" className="btn btn-gold btn-block">
@@ -286,15 +329,15 @@ export function LandingView() {
             <div className="bento-preview">
               <div className="bento-row">
                 <span>Per-transaction cap</span>
-                <span className="mono">$25.00</span>
+                <span className="mono">Custom</span>
               </div>
               <div className="bento-row">
                 <span>Daily cap</span>
-                <span className="mono">$50.00</span>
+                <span className="mono">Custom</span>
               </div>
               <div className="bento-row">
                 <span>Lifetime cap</span>
-                <span className="mono">$200.00</span>
+                <span className="mono">Custom</span>
               </div>
             </div>
           </article>
@@ -325,21 +368,18 @@ export function LandingView() {
             <h3>Signed HMAC-SHA256 Webhook Audit</h3>
             <p>Every delivery verified, timed, and recorded with its guard decision.</p>
             <div className="audit-preview">
-              <div className="audit-preview-row">
-                <span className="mono">card.transaction</span>
-                <span className="hmac-badge hmac-ok">Verified</span>
-                <span className="mono">0.03 ms</span>
-              </div>
-              <div className="audit-preview-row">
-                <span className="mono">card.transaction</span>
-                <span className="hmac-badge hmac-ok">Verified</span>
-                <span className="mono">0.02 ms</span>
-              </div>
-              <div className="audit-preview-row">
-                <span className="mono">card.otp</span>
-                <span className="hmac-badge hmac-ok">Verified</span>
-                <span className="mono">0.01 ms</span>
-              </div>
+              {SAMPLE_AUDIT_ROWS.map((row, index) => (
+                <div className="audit-preview-row" key={`${row.event}-${index}`}>
+                  <span className="mono">{row.event}</span>
+                  <span className="hmac-badge hmac-ok">Verified</span>
+                  <span className="sample-chip" title={row.source}>
+                    Example
+                  </span>
+                  <span className="mono" title={row.source}>
+                    {row.latency}
+                  </span>
+                </div>
+              ))}
             </div>
             <Link href="/guard" className="text-link">
               Open live audit log

@@ -209,6 +209,25 @@ export class PostgresWebhookStore implements WebhookStore {
         recentTxTimestamps: state.recentTransactionTimestamps ?? [],
       })
       .where(eq(schema.cards.vibedCardId, state.cardId));
+    const ownerRef = state.clientRef?.trim() || null;
+    if (ownerRef) {
+      await this.db
+        .insert(schema.users)
+        .values({ clientRef: ownerRef })
+        .onConflictDoNothing({ target: schema.users.clientRef });
+      const userRows = await this.db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.clientRef, ownerRef))
+        .limit(1);
+      const userId = userRows[0]?.id ?? null;
+      if (userId) {
+        await this.db
+          .update(schema.cards)
+          .set({ userId })
+          .where(eq(schema.cards.vibedCardId, state.cardId));
+      }
+    }
   }
 
   async hasProcessed(eventId: string): Promise<boolean> {
@@ -253,6 +272,16 @@ export class PostgresWebhookStore implements WebhookStore {
     const row = rows[0];
     if (!row) return null;
     return mapCardRow(row.card, row.rules);
+  }
+
+  async getCardOwner(cardId: string): Promise<string | null> {
+    const rows = await this.db
+      .select({ clientRef: schema.users.clientRef })
+      .from(schema.cards)
+      .leftJoin(schema.users, eq(schema.cards.userId, schema.users.id))
+      .where(eq(schema.cards.vibedCardId, cardId))
+      .limit(1);
+    return rows[0]?.clientRef ?? null;
   }
 
   async setRules(cardId: string, rules: GuardRules): Promise<CardGuardState> {
@@ -590,12 +619,27 @@ export class PostgresWebhookStore implements WebhookStore {
   }
 
   async upsertCardRecord(input: UpsertCardRecordInput): Promise<void> {
+    let userId: string | null = null;
+    const clientRef = input.clientRef?.trim() || null;
+    if (clientRef) {
+      await this.db
+        .insert(schema.users)
+        .values({ clientRef })
+        .onConflictDoNothing({ target: schema.users.clientRef });
+      const userRows = await this.db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.clientRef, clientRef))
+        .limit(1);
+      userId = userRows[0]?.id ?? null;
+    }
     const status = input.status ?? "active";
     const conflictSet = {
       mode: input.mode,
       cardType: input.cardType,
       status,
       ...(input.frozen === undefined ? {} : { frozen: input.frozen }),
+      ...(userId ? { userId } : {}),
     };
     await this.db
       .insert(schema.cards)
@@ -605,6 +649,7 @@ export class PostgresWebhookStore implements WebhookStore {
         cardType: input.cardType,
         status,
         frozen: input.frozen ?? false,
+        ...(userId ? { userId } : {}),
       })
       .onConflictDoUpdate({
         target: schema.cards.vibedCardId,

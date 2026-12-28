@@ -9,6 +9,8 @@ import {
   utcDateKey,
 } from "@/lib/webhooks/store";
 
+const CLIENT_COOKIE = "stackcard_client_ref=user_guard_test";
+
 function params(id: string) {
   return { params: Promise.resolve({ id }) };
 }
@@ -16,19 +18,31 @@ function params(id: string) {
 function putRequest(body: unknown) {
   return new Request("http://localhost/api/cards/pp_guard_1/guard", {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", cookie: CLIENT_COOKIE },
     body: JSON.stringify(body),
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   resetRuntimeWebhookStore();
+  const store = getRuntimeWebhookStore();
+  for (const cardId of ["pp_guard_1", "pp_guard_af", "pp_guard_2"]) {
+    await store.upsertCardRecord({
+      vibedCardId: cardId,
+      mode: "live",
+      cardType: "online",
+      status: "active",
+      clientRef: "user_guard_test",
+    });
+  }
 });
 
 describe("/api/cards/[id]/guard", () => {
   it("returns default suggested rules with persisted=false for an unconfigured virtual card", async () => {
     const response = await guardGET(
-      new Request("http://localhost/api/cards/pp_guard_1/guard"),
+      new Request("http://localhost/api/cards/pp_guard_1/guard", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
       params("pp_guard_1"),
     );
     const body = await response.json();
@@ -78,7 +92,9 @@ describe("/api/cards/[id]/guard", () => {
     });
 
     const stored = await guardGET(
-      new Request("http://localhost/api/cards/pp_guard_1/guard"),
+      new Request("http://localhost/api/cards/pp_guard_1/guard", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
       params("pp_guard_1"),
     );
     const storedBody = await stored.json();
@@ -86,7 +102,9 @@ describe("/api/cards/[id]/guard", () => {
     expect(storedBody.rules).toEqual(body.rules);
 
     const alias = await sandboxGuardGET(
-      new Request("http://localhost/api/sandbox/cards/pp_guard_1/guard"),
+      new Request("http://localhost/api/sandbox/cards/pp_guard_1/guard", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
       params("pp_guard_1"),
     );
     expect((await alias.json()).rules.singleChargeLimitUsd).toBe(21);
@@ -118,7 +136,9 @@ describe("/api/cards/[id]/guard", () => {
     });
 
     const stored = await guardGET(
-      new Request("http://localhost/api/cards/pp_guard_af/guard"),
+      new Request("http://localhost/api/cards/pp_guard_af/guard", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
       params("pp_guard_af"),
     );
     expect((await stored.json()).rules).toEqual(body.rules);
@@ -206,7 +226,9 @@ describe("GET /api/guard/audit", () => {
     });
 
     const response = await auditGET(
-      new Request("http://localhost/api/guard/audit?cardId=pp_guard_1&limit=10"),
+      new Request("http://localhost/api/guard/audit?cardId=pp_guard_1&limit=10", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
     );
     const body = await response.json();
 
@@ -230,7 +252,11 @@ describe("GET /api/guard/audit", () => {
     });
     expect(response.headers.get("cache-control")).toBe("no-store");
 
-    const all = await auditGET(new Request("http://localhost/api/guard/audit"));
+    const all = await auditGET(
+      new Request("http://localhost/api/guard/audit", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
+    );
     const allBody = await all.json();
     expect(allBody.entries).toHaveLength(3);
     expect(allBody.summary.rejected).toBe(1);
@@ -238,7 +264,9 @@ describe("GET /api/guard/audit", () => {
 
   it("clamps invalid limit query values", async () => {
     const response = await auditGET(
-      new Request("http://localhost/api/guard/audit?limit=not-a-number"),
+      new Request("http://localhost/api/guard/audit?limit=not-a-number", {
+        headers: { cookie: CLIENT_COOKIE },
+      }),
     );
     expect(response.status).toBe(200);
     expect((await response.json()).entries).toEqual([]);

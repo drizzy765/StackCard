@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import type { VibedMode } from "@/lib/api-types";
+import { serializeClientRefCookie } from "@/lib/client-ref";
 
 type SessionContextValue = {
   ready: boolean;
@@ -41,6 +42,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!ref) {
         ref = makeClientRef();
         window.localStorage.setItem("stackcard.clientRef", ref);
+      }
+      try {
+        document.cookie = serializeClientRefCookie(ref);
+      } catch {
+        // Cookies can be unavailable in private contexts; client state still works.
       }
       setClientRef(ref);
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { CardResponse } from "@/lib/api-types";
+import { readClientRefCookie } from "@/lib/client-ref";
 import { buildError, errorResponse, mapVibedError } from "@/lib/http";
 import { createVibedClient, resolveVibedModeFromPath } from "@/lib/vibed/client";
 import { sanitizeCard } from "@/lib/vibed/format";
@@ -21,6 +22,7 @@ export async function GET(
   }
 
   const mode = resolveVibedModeFromPath(new URL(request.url).pathname);
+  const clientRef = readClientRefCookie(request);
   try {
     const client = createVibedClient(mode);
     const card = sanitizeCard(await client.getCard(cardId));
@@ -30,6 +32,7 @@ export async function GET(
       cardType: card.type ?? "unknown",
       status: card.status,
       frozen: card.frozen,
+      clientRef: clientRef ?? undefined,
     });
     const response: CardResponse = {
       ok: true,
