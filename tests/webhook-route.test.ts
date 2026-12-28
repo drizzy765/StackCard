@@ -3,6 +3,7 @@ import { POST as webhookPOST } from "@/app/api/webhooks/vibed/route";
 import {
   getRuntimeWebhookStore,
   resetRuntimeWebhookStore,
+  type MemoryWebhookStore,
 } from "@/lib/webhooks/store";
 import { hmacHex } from "./helpers/sign";
 import { installFetchMock, jsonResponse, textResponse } from "./helpers/http";
@@ -130,7 +131,7 @@ describe("POST /api/webhooks/vibed", () => {
       "freeze-evt_runaway_route_1",
     );
 
-    const store = getRuntimeWebhookStore();
+    const store = getRuntimeWebhookStore() as MemoryWebhookStore;
     const card = await store.getCard("pp_guard_1");
     expect(card?.frozen).toBe(true);
     expect(card?.cumulativeSpendUsd).toBe(120);
@@ -201,7 +202,7 @@ describe("POST /api/webhooks/vibed", () => {
     expect(failedBody.error).toBe("freeze_failed");
     expect(failedBody.eventId).toBe("evt_retry_route_1");
 
-    const store = getRuntimeWebhookStore();
+    const store = getRuntimeWebhookStore() as MemoryWebhookStore;
     expect(await store.hasProcessed("evt_retry_route_1")).toBe(false);
     expect(store.processedCount).toBe(0);
     expect((await store.getCard("pp_guard_1"))?.frozen).toBe(false);
@@ -347,7 +348,7 @@ describe("POST /api/webhooks/vibed", () => {
     expect(response.status).toBe(200);
     expect(body.frozen).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(getRuntimeWebhookStore().otps).toEqual([
+    expect((getRuntimeWebhookStore() as MemoryWebhookStore).otps).toEqual([
       { cardId: "pp_guard_1", code: "482913", kind: "payment_3ds" },
     ]);
   });
