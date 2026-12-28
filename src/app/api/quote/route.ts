@@ -9,6 +9,7 @@ import {
 } from "@/lib/relay/client";
 import { RelayApiError, RelayConfigError } from "@/lib/relay/errors";
 import { mapRelayQuote } from "@/lib/relay/format";
+import { getRuntimeWebhookStore } from "@/lib/webhooks/store";
 import type { SourceChainId } from "@/lib/api-types";
 
 export const runtime = "nodejs";
@@ -162,12 +163,9 @@ export async function POST(request: Request) {
     );
   }
 
+  let mapped: ReturnType<typeof mapRelayQuote>;
   try {
-    const mapped = mapRelayQuote(quote, { sourceChain, payAddress: recipient, payAmountUsd });
-    return NextResponse.json(
-      { ok: true, quote: mapped },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    mapped = mapRelayQuote(quote, { sourceChain, payAddress: recipient, payAmountUsd });
   } catch (error) {
     return errorResponse(
       buildError(
@@ -177,4 +175,31 @@ export async function POST(request: Request) {
       ),
     );
   }
+
+  try {
+    const store = getRuntimeWebhookStore();
+    const intent = await store.getPaymentIntentByPayAddress(recipient);
+    if (intent) {
+      await store.upsertBridgeQuote({
+        paymentIntentId: intent.id,
+        sourceChain,
+        relayRequestId: mapped.requestId,
+        depositAddress: mapped.depositAddress,
+        destinationMint: mapped.destination.token.mint,
+        amountBaseUnits: mapped.destination.exactReceive.baseUnits,
+        status: "quoted",
+        tradeType: "EXACT_OUTPUT",
+        useDepositAddress: true,
+      });
+    }
+  } catch {
+    return errorResponse(
+      buildError(500, "persistence_failed", "Unable to persist the bridge quote."),
+    );
+  }
+
+  return NextResponse.json(
+    { ok: true, quote: mapped },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

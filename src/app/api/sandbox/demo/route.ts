@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 export async function POST() {
   const store = getRuntimeWebhookStore();
   const cardId = "pp_test_sandbox_demo";
-  store.seedCard({
+  await store.seedCard({
     cardId,
     cumulativeSpendUsd: 0,
     frozen: false,
