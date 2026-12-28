@@ -10,6 +10,13 @@ import type {
 } from "@/lib/api-types";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
 import {
+  DEFAULT_MICRO_PROBE_THRESHOLD_USD,
+  DEFAULT_VELOCITY_MAX_TX,
+  DEFAULT_VELOCITY_WINDOW_SEC,
+  GUARD_REASON_GROUPS,
+} from "@/lib/guard/engine";
+import { DEFAULT_GUARD_RULES } from "@/lib/guard/rules";
+import {
   formatTime,
   formatUsd,
   guardDecisionLabel,
@@ -139,6 +146,91 @@ function ChipListEditor({
         </div>
       </div>
     </div>
+  );
+}
+
+export function ActiveAntiFraudRulesPanel({
+  rules,
+  persisted,
+}: {
+  rules: GuardRulesPayload;
+  persisted: boolean;
+}) {
+  const microProbeEnabled = rules.microProbeProtection ?? true;
+  const microProbeThreshold =
+    rules.microProbeThresholdUsd ?? DEFAULT_MICRO_PROBE_THRESHOLD_USD;
+  const singleMerchantLock = rules.singleMerchantLock?.trim() ?? "";
+  const velocityMaxTx = rules.velocityMaxTx ?? DEFAULT_VELOCITY_MAX_TX;
+  const velocityWindowSec = rules.velocityWindowSec ?? DEFAULT_VELOCITY_WINDOW_SEC;
+
+  return (
+    <section
+      className="surface-panel guard-active-rules"
+      aria-labelledby="active-antifraud-rules-title"
+    >
+      <div className="panel-head">
+        <div>
+          <h2 className="panel-title" id="active-antifraud-rules-title">
+            Active anti-fraud rules
+          </h2>
+          <p className="panel-sub">
+            {persisted
+              ? "Read-only view of the active Spend Guard rules for this virtual card."
+              : "Read-only defaults applied to every virtual card until you load a virtual card to edit rules."}
+          </p>
+        </div>
+        <span className="pill pill-gold">Read-only</span>
+      </div>
+
+      <div className="active-rules-grid">
+        <div className="active-rule-tile">
+          <span className="meta-label">Micro-probe threshold</span>
+          <span className="active-rule-value mono">{formatUsd(microProbeThreshold)}</span>
+          <span className="field-hint">
+            {microProbeEnabled ? "On" : "Off"} — freezes charges at or below{" "}
+            {formatUsd(microProbeThreshold)} from merchants not on the allowlist.
+          </span>
+        </div>
+        <div className="active-rule-tile">
+          <span className="meta-label">Single-merchant lock</span>
+          <span className="active-rule-value">{singleMerchantLock || "Off"}</span>
+          <span className="field-hint">
+            {singleMerchantLock
+              ? "Only this exact vendor can charge the virtual card."
+              : "Optional exact vendor lock — set one merchant, for example DeepSeek."}
+          </span>
+        </div>
+        <div className="active-rule-tile">
+          <span className="meta-label">Velocity burst breaker</span>
+          <span className="active-rule-value mono">
+            {`${velocityMaxTx} tx / ${velocityWindowSec}s`}
+          </span>
+          <span className="field-hint">
+            {`Freezes the virtual card when more than ${velocityMaxTx} charges land inside ${velocityWindowSec}s.`}
+          </span>
+        </div>
+      </div>
+
+      <div className="active-reasons">
+        {GUARD_REASON_GROUPS.map((group) => (
+          <div className="active-reason-group" key={group.label}>
+            <span className="meta-label">{group.label}</span>
+            <div className="reason-row">
+              {group.codes.map((code) => (
+                <span
+                  className={`reason-chip${isCanonicalGuardReason(code) ? " reason-chip-canonical" : ""}`}
+                  key={code}
+                  title={code}
+                >
+                  {guardReasonLabel(code)}
+                  <code className="reason-chip-code mono">{code}</code>
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -332,6 +424,7 @@ export function SpendGuardView() {
 
   const entries = audit?.entries ?? [];
   const summary = audit?.summary;
+  const activeRules = guardState?.rules ?? DEFAULT_GUARD_RULES;
 
   return (
     <div className="guard-page">
@@ -729,7 +822,26 @@ export function SpendGuardView() {
             </section>
           </aside>
         </div>
-      ) : null}
+      ) : (
+        <section className="surface-panel guard-empty-panel">
+          <span className="bento-icon" aria-hidden="true">
+            <IconShield width={19} height={19} />
+          </span>
+          <div>
+            <h2 className="panel-title">Load a virtual card to edit rules</h2>
+            <p className="panel-sub">
+              Paste a virtual card ID above to edit Spend Guard caps, merchant allowlists, and
+              anti-fraud detectors. The read-only Active anti-fraud rules panel below shows the
+              defaults applied to every virtual card.
+            </p>
+          </div>
+        </section>
+      )}
+
+      <ActiveAntiFraudRulesPanel
+        rules={activeRules}
+        persisted={Boolean(guardState?.persisted)}
+      />
 
       <section className="surface-panel audit-panel">
         <div className="panel-head">

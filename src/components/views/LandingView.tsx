@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { PricingResponse, PricingTier } from "@/lib/api-types";
+import { landingVerifiedStats } from "@/lib/benchmarks-view";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
 import { formatUsd } from "@/lib/display";
 import { VirtualCard } from "@/components/VirtualCard";
@@ -25,7 +26,7 @@ const FUNDING_CHAINS = [
   "Hyperliquid",
 ];
 
-const TEST_COUNT = 140;
+const TEST_COUNT = 205;
 
 export function LandingView() {
   const [pricing, setPricing] = useState<PricingResponse | null>(null);
@@ -124,6 +125,32 @@ export function LandingView() {
           <IconArrowRight width={14} height={14} />
           Solana settlement
         </span>
+      </section>
+
+      <section className="verified-strip" aria-label="Verified benchmarks">
+        <div className="verified-strip-main">
+          <div className="verified-strip-head">
+            <span className="verified-badge">
+              <IconCheck width={13} height={13} />
+              Verified
+            </span>
+            <span className="verified-strip-note">
+              Headline numbers from <code className="mono">benchmarks/latest.json</code>
+            </span>
+          </div>
+          <dl className="verified-stats">
+            {landingVerifiedStats.map((stat) => (
+              <div className="verified-stat" key={stat.label}>
+                <dt>{stat.label}</dt>
+                <dd className="mono">{stat.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <Link href="/benchmarks" className="btn btn-outline verified-strip-link">
+          View full benchmarks
+          <IconArrowRight width={14} height={14} />
+        </Link>
       </section>
 
       <section className="landing-section" id="tiers">
@@ -319,6 +346,26 @@ export function LandingView() {
               <IconArrowRight width={13} height={13} />
             </Link>
           </article>
+        </div>
+      </section>
+
+      <section className="landing-section" id="agents" aria-label="Agents / MCP">
+        <div className="surface-panel mcp-cta-panel">
+          <div className="mcp-cta-copy">
+            <span className="section-kicker">Agents / MCP</span>
+            <h2 className="panel-title panel-title-lg">
+              Bounded virtual cards for zero-trust agents.
+            </h2>
+            <p className="mcp-cta-lead">
+              stackcard-mcp lets Claude Code, Cursor, and Hermes request bounded virtual cards
+              with explicit caps and a merchant allowlist. Micro-probe protection and the
+              velocity burst breaker are forced on, and raw PAN/CVV is never returned.
+            </p>
+          </div>
+          <Link href="/mcp" className="btn btn-gold btn-lg">
+            Agents can use StackCard via MCP
+            <IconArrowRight width={15} height={15} />
+          </Link>
         </div>
       </section>
     </div>

@@ -40,6 +40,27 @@ export type GuardReason =
   | "MERCHANT_LOCK_VIOLATION"
   | "VELOCITY_BURST";
 
+/** Grouped reason codes surfaced in the read-only Active anti-fraud rules panel. */
+export const GUARD_REASON_GROUPS = [
+  {
+    label: "Anti-fraud detectors",
+    codes: ["MICRO_PROBE_DETECTED", "MERCHANT_LOCK_VIOLATION", "VELOCITY_BURST"],
+  },
+  {
+    label: "Spend caps",
+    codes: ["PER_TX_CAP_EXCEEDED", "DAILY_CAP_EXCEEDED", "LIFETIME_CAP_EXCEEDED"],
+  },
+  {
+    label: "Merchant and category rules",
+    codes: [
+      "MERCHANT_BLOCKED",
+      "merchant_not_allowed",
+      "category_blocked",
+      "category_not_allowed",
+    ],
+  },
+] as const satisfies ReadonlyArray<{ label: string; codes: readonly GuardReason[] }>;
+
 export type GuardDecision = {
   action: "allow" | "freeze";
   reasons: GuardReason[];
