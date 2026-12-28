@@ -10,9 +10,11 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "benchmark": "tsx scripts/benchmark-guard.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx scripts/db-migrate.ts"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "drizzle-orm": "^0.45.4",
     "next": "15.5.31",
     "postgres": "^4.4.0",

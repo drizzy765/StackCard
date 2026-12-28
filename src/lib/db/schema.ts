@@ -101,7 +101,9 @@ export const guardRules = pgTable(
     merchantBlocklist: jsonb("merchant_blocklist").$type<string[] | null>(),
     categoryAllowlist: jsonb("category_allowlist").$type<string[] | null>(),
     categoryBlocklist: jsonb("category_blocklist").$type<string[] | null>(),
+    autoFreeze: boolean("auto_freeze").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("guard_rules_card_id_uidx").on(table.cardId)],
 );
@@ -119,17 +121,33 @@ export const webhookEvents = pgTable(
   (table) => [uniqueIndex("webhook_events_event_id_uidx").on(table.eventId)],
 );
 
-export const freezeAuditLogs = pgTable("freeze_audit_logs", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  cardId: uuid("card_id").references(() => cards.id),
-  vibedCardId: text("vibed_card_id").notNull(),
-  eventId: text("event_id").notNull(),
-  reason: text("reason").notNull(),
-  chargeUsd: numeric("charge_usd", { precision: 18, scale: 2 }).notNull(),
-  projectedCumulativeUsd: numeric("projected_cumulative_usd", { precision: 18, scale: 2 }).notNull(),
-  freezeIdempotencyKey: text("freeze_idempotency_key").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const freezeAuditLogs = pgTable(
+  "freeze_audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    cardId: uuid("card_id").references(() => cards.id),
+    vibedCardId: text("vibed_card_id").notNull(),
+    eventId: text("event_id").notNull(),
+    reason: text("reason").notNull(),
+    chargeUsd: numeric("charge_usd", { precision: 18, scale: 2 }).notNull(),
+    projectedCumulativeUsd: numeric("projected_cumulative_usd", { precision: 18, scale: 2 }).notNull(),
+    freezeIdempotencyKey: text("freeze_idempotency_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("freeze_audit_logs_event_id_uidx").on(table.eventId)],
+);
+
+export const cardOtps = pgTable(
+  "card_otps",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    vibedCardId: text("vibed_card_id").notNull(),
+    code: text("code").notNull(),
+    kind: text("kind").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("card_otps_card_id_received_idx").on(table.vibedCardId, table.receivedAt)],
+);
 
 export const webhookAuditLogs = pgTable(
   "webhook_audit_logs",
