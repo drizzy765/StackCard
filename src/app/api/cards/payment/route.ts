@@ -15,6 +15,7 @@ import {
   type VibedCardType,
 } from "@/lib/vibed/client";
 import { sanitizePayment } from "@/lib/vibed/format";
+import { getRuntimeWebhookStore } from "@/lib/webhooks/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -128,6 +129,19 @@ export async function POST(request: Request) {
   try {
     const client = createVibedClient(mode);
     const payment = await client.createPayment(input, idempotencyKey);
+    await getRuntimeWebhookStore().upsertPaymentIntent({
+      idempotencyKey,
+      vibedPaymentId: payment.id,
+      mode,
+      cardType,
+      amountUsd: payment.amount_usd ?? input.amount_usd,
+      payAmount: typeof payment.pay_amount === "number" ? payment.pay_amount : null,
+      payAddress: typeof payment.pay_address === "string" ? payment.pay_address : null,
+      status: typeof payment.status === "string" ? payment.status : "waiting",
+      expiresAt: typeof payment.expires_at === "string" ? payment.expires_at : null,
+      clientRef,
+      email: typeof body.email === "string" ? body.email.trim() || null : null,
+    });
     const response: CreatePaymentResponse = {
       ok: true,
       mode,
@@ -156,6 +170,25 @@ export async function GET(request: Request) {
   try {
     const client = createVibedClient(mode);
     const payment = await client.getPayment(paymentId);
+    const store = getRuntimeWebhookStore();
+    await store.updatePaymentIntent({
+      vibedPaymentId: payment.id,
+      status: typeof payment.status === "string" ? payment.status : "unknown",
+      ...(typeof payment.pay_amount === "number" ? { payAmount: payment.pay_amount } : {}),
+      ...(typeof payment.pay_address === "string" ? { payAddress: payment.pay_address } : {}),
+      ...(typeof payment.expires_at === "string" ? { expiresAt: payment.expires_at } : {}),
+    });
+    if (typeof payment.card_id === "string" && payment.card_id) {
+      await store.upsertCardRecord({
+        vibedCardId: payment.card_id,
+        mode,
+        cardType:
+          payment.card_type === "online" || payment.card_type === "standard"
+            ? payment.card_type
+            : "unknown",
+        status: "active",
+      });
+    }
     const response: PaymentStatusResponse = {
       ok: true,
       mode,

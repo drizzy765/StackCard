@@ -11,6 +11,7 @@ export type GuardRules = {
   merchantBlocklist?: string[] | null;
   categoryAllowlist?: string[] | null;
   categoryBlocklist?: string[] | null;
+  autoFreeze?: boolean;
 };
 
 export type GuardReason =

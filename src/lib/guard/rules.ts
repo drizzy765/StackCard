@@ -109,6 +109,9 @@ export function parseGuardRulesInput(
   const categoryBlocklist = parseList(record.categoryBlocklist, "categoryBlocklist");
   if (!categoryBlocklist.ok) return categoryBlocklist;
 
+  const autoFreeze =
+    typeof record.autoFreeze === "boolean" ? record.autoFreeze : undefined;
+
   return {
     ok: true,
     rules: {
@@ -119,6 +122,7 @@ export function parseGuardRulesInput(
       merchantBlocklist: merchantBlocklist.value,
       categoryAllowlist: categoryAllowlist.value,
       categoryBlocklist: categoryBlocklist.value,
+      ...(autoFreeze === undefined ? {} : { autoFreeze }),
     },
   };
 }
@@ -144,5 +148,6 @@ export function toEngineRules(payload: GuardRulesPayload): GuardRules {
     merchantBlocklist: payload.merchantBlocklist,
     categoryAllowlist: payload.categoryAllowlist,
     categoryBlocklist: payload.categoryBlocklist,
+    ...(payload.autoFreeze === undefined ? {} : { autoFreeze: payload.autoFreeze }),
   };
 }

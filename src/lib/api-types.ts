@@ -304,6 +304,7 @@ export type GuardRulesPayload = {
   merchantBlocklist: string[];
   categoryAllowlist: string[];
   categoryBlocklist: string[];
+  autoFreeze?: boolean;
 };
 
 export type GuardStateResponse = {

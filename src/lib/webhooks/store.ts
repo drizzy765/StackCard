@@ -1,5 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { WebhookAuditEntry } from "@/lib/api-types";
 import type { GuardRules } from "@/lib/guard/engine";
+import { PostgresWebhookStore } from "@/lib/webhooks/postgres-store";
+
+export { PostgresWebhookStore };
 
 export type CardGuardState = {
   cardId: string;
@@ -40,6 +44,86 @@ export type AuditFilter = {
   limit?: number;
 };
 
+export type UpsertPaymentIntentInput = {
+  idempotencyKey: string;
+  vibedPaymentId: string;
+  mode: string;
+  cardType: string;
+  amountUsd: number;
+  payAmount: number | null;
+  payAddress: string | null;
+  status: string;
+  expiresAt: string | null;
+  clientRef?: string | null;
+  email?: string | null;
+};
+
+export type PaymentIntentRecord = {
+  id: string;
+  idempotencyKey: string;
+  vibedPaymentId: string;
+  mode: string;
+  cardType: string;
+  amountUsd: number;
+  payAmount: number | null;
+  payAddress: string | null;
+  status: string;
+  expiresAt: string | null;
+  createdAt: string;
+  clientRef: string | null;
+};
+
+export type UpdatePaymentIntentInput = {
+  vibedPaymentId?: string;
+  idempotencyKey?: string;
+  status: string;
+  payAmount?: number | null;
+  payAddress?: string | null;
+  expiresAt?: string | null;
+};
+
+export type UpsertCardRecordInput = {
+  vibedCardId: string;
+  mode: string;
+  cardType: string;
+  status?: string;
+  frozen?: boolean;
+  clientRef?: string | null;
+};
+
+export type UpsertBridgeQuoteInput = {
+  paymentIntentId: string;
+  sourceChain: string;
+  relayRequestId?: string | null;
+  depositAddress?: string | null;
+  tradeType?: string;
+  useDepositAddress?: boolean;
+  destinationMint: string;
+  amountBaseUnits: string;
+  status?: string;
+  solanaTxSignature?: string | null;
+};
+
+export type BridgeQuoteRecord = {
+  id: string;
+  paymentIntentId: string;
+  sourceChain: string;
+  relayRequestId: string | null;
+  depositAddress: string | null;
+  tradeType: string;
+  useDepositAddress: boolean;
+  destinationMint: string;
+  amountBaseUnits: string;
+  status: string;
+  solanaTxSignature: string | null;
+  createdAt: string;
+};
+
+export type BridgeQuoteStatusUpdate = {
+  status: string;
+  solanaTxSignature?: string | null;
+};
+
 export interface WebhookStore {
   hasProcessed(eventId: string): Promise<boolean>;
   markProcessed(record: ProcessedWebhookRecord): Promise<"inserted" | "duplicate">;
@@ -51,12 +135,27 @@ export interface WebhookStore {
   markFrozen(cardId: string): Promise<void>;
   setFrozen(cardId: string, frozen: boolean): Promise<void>;
   recordFreeze(audit: FreezeAuditRecord): Promise<void>;
+  listFreezeAudit(cardId?: string): Promise<FreezeAuditRecord[]>;
   recordOtp(cardId: string, code: string, kind: string): Promise<void>;
   recordAudit(entry: WebhookAuditEntry): Promise<void>;
   listAudit(filter?: AuditFilter): Promise<WebhookAuditEntry[]>;
+  seedCard(state: CardGuardStateSeed): void | Promise<void>;
+  upsertPaymentIntent(input: UpsertPaymentIntentInput): Promise<PaymentIntentRecord>;
+  getPaymentIntentByVibedId(vibedPaymentId: string): Promise<PaymentIntentRecord | null>;
+  getPaymentIntentByPayAddress(payAddress: string): Promise<PaymentIntentRecord | null>;
+  updatePaymentIntent(input: UpdatePaymentIntentInput): Promise<void>;
+  upsertCardRecord(input: UpsertCardRecordInput): Promise<void>;
+  upsertBridgeQuote(input: UpsertBridgeQuoteInput): Promise<BridgeQuoteRecord>;
+  getBridgeQuoteByPaymentIntentId(
+    paymentIntentId: string,
+  ): Promise<BridgeQuoteRecord | null>;
+  updateBridgeQuoteStatusByDepositAddress(
+    depositAddress: string,
+    update: BridgeQuoteStatusUpdate,
+  ): Promise<void>;
 }
 
-const MAX_AUDIT_ENTRIES = 250;
+export const MAX_AUDIT_ENTRIES = 250;
 
 export function utcDateKey(date: Date = new Date()): string {
   return date.toISOString().slice(0, 10);
@@ -76,6 +175,9 @@ export class MemoryWebhookStore implements WebhookStore {
   private readonly processed = new Map<string, ProcessedWebhookRecord>();
   private readonly cards = new Map<string, CardGuardState>();
   private readonly webhookAudit: WebhookAuditEntry[] = [];
+  private readonly paymentIntents = new Map<string, PaymentIntentRecord>();
+  private readonly bridgeQuotes = new Map<string, BridgeQuoteRecord>();
+  private readonly cardRecords = new Map<string, UpsertCardRecordInput>();
   readonly auditLog: FreezeAuditRecord[] = [];
   readonly otps: Array<{ cardId: string; code: string; kind: string }> = [];
 
@@ -96,6 +198,13 @@ export class MemoryWebhookStore implements WebhookStore {
       dailySpendDate: state.dailySpendDate ?? today,
       frozen: state.frozen,
       rules: cloneRules(state.rules),
+    });
+    this.cardRecords.set(state.cardId, {
+      vibedCardId: state.cardId,
+      mode: this.cardRecords.get(state.cardId)?.mode ?? "unknown",
+      cardType: this.cardRecords.get(state.cardId)?.cardType ?? "unknown",
+      status: "active",
+      frozen: state.frozen,
     });
   }
 
@@ -142,10 +251,19 @@ export class MemoryWebhookStore implements WebhookStore {
           cumulativeSpendUsd: 0,
           dailySpendUsd: 0,
           dailySpendDate: utcDateKey(),
-          frozen: false,
+          frozen: this.cardRecords.get(cardId)?.frozen ?? false,
           rules: cloneRules(rules),
         };
     this.cards.set(cardId, next);
+    if (!this.cardRecords.has(cardId)) {
+      this.cardRecords.set(cardId, {
+        vibedCardId: cardId,
+        mode: "unknown",
+        cardType: "unknown",
+        status: "active",
+        frozen: next.frozen,
+      });
+    }
     return { ...next, rules: cloneRules(next.rules) };
   }
 
@@ -176,10 +294,7 @@ export class MemoryWebhookStore implements WebhookStore {
   }
 
   async markFrozen(cardId: string): Promise<void> {
-    const card = this.cards.get(cardId);
-    if (card) {
-      card.frozen = true;
-    }
+    await this.setFrozen(cardId, true);
   }
 
   async setFrozen(cardId: string, frozen: boolean): Promise<void> {
@@ -187,10 +302,24 @@ export class MemoryWebhookStore implements WebhookStore {
     if (card) {
       card.frozen = frozen;
     }
+    const record = this.cardRecords.get(cardId);
+    if (record) {
+      record.frozen = frozen;
+    }
   }
 
   async recordFreeze(audit: FreezeAuditRecord): Promise<void> {
+    if (this.auditLog.some((entry) => entry.eventId === audit.eventId)) {
+      return;
+    }
     this.auditLog.push(audit);
+  }
+
+  async listFreezeAudit(cardId?: string): Promise<FreezeAuditRecord[]> {
+    const entries = cardId
+      ? this.auditLog.filter((entry) => entry.cardId === cardId)
+      : this.auditLog;
+    return [...entries].reverse();
   }
 
   async recordOtp(cardId: string, code: string, kind: string): Promise<void> {
@@ -215,21 +344,181 @@ export class MemoryWebhookStore implements WebhookStore {
       : this.webhookAudit;
     return [...entries].reverse().slice(0, limit);
   }
+
+  async upsertPaymentIntent(input: UpsertPaymentIntentInput): Promise<PaymentIntentRecord> {
+    const existing = [...this.paymentIntents.values()].find(
+      (record) =>
+        record.idempotencyKey === input.idempotencyKey ||
+        record.vibedPaymentId === input.vibedPaymentId,
+    );
+    const record: PaymentIntentRecord = existing
+      ? {
+          ...existing,
+          vibedPaymentId: input.vibedPaymentId,
+          mode: input.mode,
+          cardType: input.cardType,
+          amountUsd: input.amountUsd,
+          payAmount: input.payAmount,
+          payAddress: input.payAddress,
+          status: input.status,
+          expiresAt: input.expiresAt,
+          clientRef: input.clientRef ?? existing.clientRef,
+        }
+      : {
+          id: randomUUID(),
+          idempotencyKey: input.idempotencyKey,
+          vibedPaymentId: input.vibedPaymentId,
+          mode: input.mode,
+          cardType: input.cardType,
+          amountUsd: input.amountUsd,
+          payAmount: input.payAmount,
+          payAddress: input.payAddress,
+          status: input.status,
+          expiresAt: input.expiresAt,
+          createdAt: new Date().toISOString(),
+          clientRef: input.clientRef ?? null,
+        };
+    this.paymentIntents.set(record.idempotencyKey, record);
+    return { ...record };
+  }
+
+  async getPaymentIntentByVibedId(
+    vibedPaymentId: string,
+  ): Promise<PaymentIntentRecord | null> {
+    const found = [...this.paymentIntents.values()].find(
+      (record) => record.vibedPaymentId === vibedPaymentId,
+    );
+    return found ? { ...found } : null;
+  }
+
+  async getPaymentIntentByPayAddress(
+    payAddress: string,
+  ): Promise<PaymentIntentRecord | null> {
+    const found = [...this.paymentIntents.values()]
+      .filter((record) => record.payAddress === payAddress)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+    return found ? { ...found } : null;
+  }
+
+  async updatePaymentIntent(input: UpdatePaymentIntentInput): Promise<void> {
+    const record = [...this.paymentIntents.values()].find(
+      (entry) =>
+        (input.vibedPaymentId && entry.vibedPaymentId === input.vibedPaymentId) ||
+        (input.idempotencyKey && entry.idempotencyKey === input.idempotencyKey),
+    );
+    if (!record) return;
+    record.status = input.status;
+    if (input.payAmount !== undefined) record.payAmount = input.payAmount;
+    if (input.payAddress !== undefined) record.payAddress = input.payAddress;
+    if (input.expiresAt !== undefined) record.expiresAt = input.expiresAt;
+  }
+
+  async upsertCardRecord(input: UpsertCardRecordInput): Promise<void> {
+    const existing = this.cardRecords.get(input.vibedCardId);
+    this.cardRecords.set(input.vibedCardId, {
+      ...existing,
+      ...input,
+      status: input.status ?? existing?.status ?? "active",
+      frozen: input.frozen ?? existing?.frozen ?? false,
+    });
+    const guardCard = this.cards.get(input.vibedCardId);
+    if (guardCard && input.frozen !== undefined) {
+      guardCard.frozen = input.frozen;
+    }
+  }
+
+  async upsertBridgeQuote(input: UpsertBridgeQuoteInput): Promise<BridgeQuoteRecord> {
+    const existing = this.bridgeQuotes.get(input.paymentIntentId);
+    const record: BridgeQuoteRecord = existing
+      ? {
+          ...existing,
+          sourceChain: input.sourceChain,
+          relayRequestId: input.relayRequestId ?? existing.relayRequestId,
+          depositAddress: input.depositAddress ?? existing.depositAddress,
+          tradeType: input.tradeType ?? existing.tradeType,
+          useDepositAddress: input.useDepositAddress ?? existing.useDepositAddress,
+          destinationMint: input.destinationMint,
+          amountBaseUnits: input.amountBaseUnits,
+          status: input.status ?? existing.status,
+          solanaTxSignature:
+            input.solanaTxSignature === undefined
+              ? existing.solanaTxSignature
+              : input.solanaTxSignature,
+        }
+      : {
+          id: randomUUID(),
+          paymentIntentId: input.paymentIntentId,
+          sourceChain: input.sourceChain,
+          relayRequestId: input.relayRequestId ?? null,
+          depositAddress: input.depositAddress ?? null,
+          tradeType: input.tradeType ?? "EXACT_OUTPUT",
+          useDepositAddress: input.useDepositAddress ?? true,
+          destinationMint: input.destinationMint,
+          amountBaseUnits: input.amountBaseUnits,
+          status: input.status ?? "quoted",
+          solanaTxSignature: input.solanaTxSignature ?? null,
+          createdAt: new Date().toISOString(),
+        };
+    this.bridgeQuotes.set(input.paymentIntentId, record);
+    return { ...record };
+  }
+
+  async getBridgeQuoteByPaymentIntentId(
+    paymentIntentId: string,
+  ): Promise<BridgeQuoteRecord | null> {
+    const found = this.bridgeQuotes.get(paymentIntentId);
+    return found ? { ...found } : null;
+  }
+
+  async updateBridgeQuoteStatusByDepositAddress(
+    depositAddress: string,
+    update: BridgeQuoteStatusUpdate,
+  ): Promise<void> {
+    for (const quote of this.bridgeQuotes.values()) {
+      if (quote.depositAddress === depositAddress) {
+        quote.status = update.status;
+        if (update.solanaTxSignature !== undefined) {
+          quote.solanaTxSignature = update.solanaTxSignature;
+        }
+      }
+    }
+  }
 }
 
-const globalStore = globalThis as typeof globalThis & {
-  __stackcardWebhookStore?: MemoryWebhookStore;
+type RuntimeStoreEntry = {
+  key: string;
+  store: WebhookStore;
 };
 
-export function getRuntimeWebhookStore(): MemoryWebhookStore {
-  if (!globalStore.__stackcardWebhookStore) {
-    globalStore.__stackcardWebhookStore = new MemoryWebhookStore();
+const globalStore = globalThis as typeof globalThis & {
+  __stackcardWebhookStore?: RuntimeStoreEntry;
+};
+
+/** Choose Postgres when DATABASE_URL is set, otherwise the in-memory fallback. */
+export function createWebhookStore(env?: { DATABASE_URL?: string }): WebhookStore {
+  const source = env ?? process.env;
+  const url = source.DATABASE_URL?.trim();
+  if (url) {
+    return new PostgresWebhookStore(url);
   }
-  return globalStore.__stackcardWebhookStore;
+  return new MemoryWebhookStore();
+}
+
+export function getRuntimeWebhookStore(): WebhookStore {
+  const url = process.env.DATABASE_URL?.trim() ?? "";
+  const key = url ? `postgres:${url}` : "memory";
+  const existing = globalStore.__stackcardWebhookStore;
+  if (!existing || existing.key !== key) {
+    const entry: RuntimeStoreEntry = { key, store: createWebhookStore() };
+    globalStore.__stackcardWebhookStore = entry;
+    return entry.store;
+  }
+  return existing.store;
 }
 
 /** Test/harness helper to clear the in-memory runtime store. */
 export function resetRuntimeWebhookStore(): MemoryWebhookStore {
-  globalStore.__stackcardWebhookStore = new MemoryWebhookStore();
-  return globalStore.__stackcardWebhookStore;
+  const store = new MemoryWebhookStore();
+  globalStore.__stackcardWebhookStore = { key: "memory", store };
+  return store;
 }

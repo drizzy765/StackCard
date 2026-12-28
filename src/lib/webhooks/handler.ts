@@ -38,6 +38,7 @@ export type HandleWebhookResult = {
     duplicate?: boolean;
     frozen?: boolean;
     eventId?: string;
+    event?: string;
     error?: string;
     guard?: GuardSummary | null;
   };
@@ -98,6 +99,19 @@ export async function handleVibedWebhook(
       status: 400,
       body: { ok: false, error: error instanceof Error ? error.message : "invalid_event" },
     };
+  }
+
+  if (event.type === "test.ping") {
+    await input.store.recordAudit({
+      ...auditBase,
+      eventId: event.id,
+      eventType: event.type,
+      livemode: event.livemode ?? null,
+      decision: "ignored",
+      reasons: ["test_ping"],
+      httpStatus: 200,
+    });
+    return { status: 200, body: { ok: true, event: "test.ping" } };
   }
 
   if (await input.store.hasProcessed(event.id)) {
@@ -263,8 +277,33 @@ export async function handleVibedWebhook(
       auditReasons = ["otp_incomplete"];
     }
   } else if (event.type === "payment.completed") {
+    if (cardId) {
+      const paymentObject =
+        event.data.payment &&
+        typeof event.data.payment === "object" &&
+        !Array.isArray(event.data.payment)
+          ? (event.data.payment as Record<string, unknown>)
+          : null;
+      const cardTypeRaw = event.data.card_type ?? paymentObject?.card_type;
+      await input.store.upsertCardRecord({
+        vibedCardId: cardId,
+        mode: event.livemode === false ? "sandbox" : "live",
+        cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
+        status: "active",
+      });
+    }
     auditReasons = ["payment_completed"];
   } else if (event.type === "card.issued") {
+    if (cardId) {
+      await input.store.upsertCardRecord({
+        vibedCardId: cardId,
+        mode: event.livemode === false ? "sandbox" : "live",
+        cardType:
+          typeof event.data.card_type === "string" ? event.data.card_type : "unknown",
+        status:
+          typeof event.data.status === "string" ? event.data.status : "active",
+      });
+    }
     auditReasons = ["virtual_card_issued"];
   } else if (event.type === "card.failed") {
     auditReasons = ["virtual_card_failed"];
