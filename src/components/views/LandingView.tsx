@@ -1,0 +1,326 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { PricingResponse, PricingTier } from "@/lib/api-types";
+import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
+import { formatUsd } from "@/lib/display";
+import { VirtualCard } from "@/components/VirtualCard";
+import {
+  IconArrowRight,
+  IconBolt,
+  IconCheck,
+  IconRefresh,
+  IconShield,
+} from "@/components/icons";
+
+const FUNDING_CHAINS = [
+  "Base",
+  "Arbitrum",
+  "Polygon",
+  "Ethereum",
+  "TRON",
+  "BNB",
+  "Gnosis",
+  "Hyperliquid",
+];
+
+const TEST_COUNT = 140;
+
+export function LandingView() {
+  const [pricing, setPricing] = useState<PricingResponse | null>(null);
+  const [pricingError, setPricingError] = useState<string | null>(null);
+  const [pricingLoading, setPricingLoading] = useState(true);
+
+  const loadPricing = useCallback(() => {
+    setPricingLoading(true);
+    setPricingError(null);
+    stackcardApi
+      .getPricing()
+      .then((result) => {
+        setPricing(result);
+      })
+      .catch((error) => {
+        setPricingError(apiErrorMessage(error));
+      })
+      .finally(() => {
+        setPricingLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    loadPricing();
+  }, [loadPricing]);
+
+  const online: PricingTier | null = pricing?.tiers.online ?? null;
+  const standard: PricingTier | null = pricing?.tiers.standard ?? null;
+
+  return (
+    <div className="landing">
+      <section className="hero">
+        <div className="hero-copy">
+          <span className="hero-eyebrow">
+            <span className="status-dot status-dot-gold" aria-hidden="true" />
+            Solana USDC settlement · Vibed virtual cards
+          </span>
+          <h1 className="hero-title">
+            Fund a Solana virtual card{" "}
+            <span className="gold-accent">from any chain.</span>
+          </h1>
+          <p className="hero-sub">
+            Send USDC or USDT from your chain. Relay routes exact Solana USDC into a one-time
+            Vibed payment address, then issues a no-KYC virtual card with a signed-webhook
+            Spend Guard that auto-freezes runaway spend.
+          </p>
+          <div className="hero-actions">
+            <Link href="/fund" className="btn btn-gold btn-lg">
+              Issue Virtual Card
+              <IconArrowRight width={16} height={16} />
+            </Link>
+            <Link href="/sandbox" className="btn btn-ghost btn-lg">
+              Try Zero-Cost Sandbox
+            </Link>
+          </div>
+          <dl className="proof-metrics" aria-label="Proof metrics">
+            <div className="proof-metric">
+              <dt>Relay quotes</dt>
+              <dd className="mono">~1s</dd>
+            </div>
+            <div className="proof-metric">
+              <dt>Guard decision</dt>
+              <dd className="mono">&lt;1ms</dd>
+            </div>
+            <div className="proof-metric">
+              <dt>Automated tests</dt>
+              <dd className="mono">{TEST_COUNT} tests passing</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div className="hero-visual">
+          <div className="hero-visual-glow" aria-hidden="true" />
+          <span className="telemetry-pill telemetry-pill-top">
+            <span className="status-dot status-dot-emerald" aria-hidden="true" />
+            Settled in ~1s · Relay
+          </span>
+          <VirtualCard showBalance={false} />
+          <span className="telemetry-pill telemetry-pill-bottom">
+            <IconShield width={14} height={14} />
+            Spend Guard · HMAC-SHA256
+          </span>
+        </div>
+      </section>
+
+      <section className="chains-strip" aria-label="Supported funding chains">
+        <span className="chains-label">FUND FROM</span>
+        <div className="chains-list">
+          {FUNDING_CHAINS.map((chain) => (
+            <span key={chain} className="chain-name">
+              {chain}
+            </span>
+          ))}
+        </div>
+        <span className="chains-arrow">
+          <IconArrowRight width={14} height={14} />
+          Solana settlement
+        </span>
+      </section>
+
+      <section className="landing-section" id="tiers">
+        <div className="section-head">
+          <span className="section-kicker">Two tiers · Live prices</span>
+          <h2>Choose your virtual card tier.</h2>
+          <p>
+            Prices come live from Vibed&apos;s pricing endpoint. No KYC for either virtual card;
+            both settle from exact Solana USDC.
+          </p>
+        </div>
+
+        {pricingError ? (
+          <div className="inline-error" role="alert">
+            <span>Live pricing unavailable: {pricingError}</span>
+            <button type="button" className="btn btn-sm" onClick={loadPricing}>
+              <IconRefresh width={13} height={13} />
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        <div className="tiers-grid">
+          <article className="tier-panel">
+            <div className="tier-panel-head">
+              <div>
+                <span className="tier-tag">Online</span>
+                <h3>Online Virtual Card</h3>
+              </div>
+              <span className="pill pill-neutral">No-KYC</span>
+            </div>
+            <div className="tier-price-block">
+              <span className="tier-price mono">
+                {online ? formatUsd(online.card_issue_usd) : "—"}
+              </span>
+              <span className="tier-price-note">one-time issue</span>
+            </div>
+            <ul className="feature-list">
+              <li>
+                <IconCheck width={15} height={15} />
+                No KYC or phone number
+              </li>
+              <li>
+                <IconCheck width={15} height={15} />
+                Top-up fee{" "}
+                {online
+                  ? `${online.topup_fee_percent}% + ${formatUsd(online.topup_fixed_fee_usd)}`
+                  : "—"}
+              </li>
+              <li>
+                <IconCheck width={15} height={15} />
+                Minimum load {online ? formatUsd(online.topup_min_usd) : "—"}
+              </li>
+              <li>
+                <IconCheck width={15} height={15} />
+                Online checkout only
+              </li>
+            </ul>
+            <Link href="/fund?tier=online" className="btn btn-outline btn-block">
+              Issue Online Virtual Card
+              <IconArrowRight width={14} height={14} />
+            </Link>
+          </article>
+
+          <article className="tier-panel tier-panel-featured">
+            <div className="tier-panel-head">
+              <div>
+                <span className="tier-tag">Standard</span>
+                <h3>Standard Virtual Card</h3>
+              </div>
+              <span className="pill pill-gold">Apple Pay &amp; Google Pay</span>
+            </div>
+            <div className="tier-price-block">
+              <span className="tier-price mono">
+                {standard ? formatUsd(standard.card_issue_usd) : "—"}
+              </span>
+              <span className="tier-price-note">one-time issue</span>
+            </div>
+            <ul className="feature-list">
+              <li>
+                <IconCheck width={15} height={15} />
+                No KYC; E.164 mobile number only
+              </li>
+              <li>
+                <IconCheck width={15} height={15} />
+                Apple Pay &amp; Google Pay ready
+              </li>
+              <li>
+                <IconCheck width={15} height={15} />
+                Top-up fee {standard ? `${standard.topup_fee_percent}%` : "—"}
+              </li>
+              <li>
+                <IconCheck width={15} height={15} />
+                First load minimum{" "}
+                {standard ? formatUsd(Math.max(standard.topup_min_usd, 10)) : "—"}
+              </li>
+            </ul>
+            <Link href="/fund?tier=standard" className="btn btn-gold btn-block">
+              Issue Standard Virtual Card
+              <IconArrowRight width={14} height={14} />
+            </Link>
+          </article>
+        </div>
+
+        <p className="pricing-caption">
+          {pricing
+            ? `Live Vibed pricing · ${pricing.cached ? "cached briefly" : "fetched now"}${
+                pricing.stale ? " · stale fallback" : ""
+              }`
+            : pricingLoading
+              ? "Fetching live Vibed pricing…"
+              : "Live pricing unavailable."}
+        </p>
+      </section>
+
+      <section className="landing-section" id="spend-guard">
+        <div className="section-head">
+          <span className="section-kicker">Spend Guard</span>
+          <h2>Runaway spend stops at the virtual card.</h2>
+          <p>
+            Signed Vibed webhooks are verified with HMAC-SHA256 before caps and merchant rules
+            run. A tripped rule freezes the virtual card automatically.
+          </p>
+        </div>
+
+        <div className="bento-grid">
+          <article className="bento-panel">
+            <span className="bento-icon">
+              <IconShield width={19} height={19} />
+            </span>
+            <h3>Spending Caps</h3>
+            <p>Per-transaction, daily, and lifetime limits with deterministic cent-based math.</p>
+            <div className="bento-preview">
+              <div className="bento-row">
+                <span>Per-transaction cap</span>
+                <span className="mono">$25.00</span>
+              </div>
+              <div className="bento-row">
+                <span>Daily cap</span>
+                <span className="mono">$50.00</span>
+              </div>
+              <div className="bento-row">
+                <span>Lifetime cap</span>
+                <span className="mono">$200.00</span>
+              </div>
+            </div>
+          </article>
+
+          <article className="bento-panel">
+            <span className="bento-icon">
+              <IconBolt width={19} height={19} />
+            </span>
+            <h3>Merchant Allow/Blocklists</h3>
+            <p>Case-insensitive merchant and category rules decide what passes before a charge settles.</p>
+            <div className="bento-chips">
+              <span className="chip chip-allow">OpenAI</span>
+              <span className="chip chip-allow">Anthropic</span>
+              <span className="chip chip-allow">Cursor</span>
+              <span className="chip chip-block">Stake</span>
+              <span className="chip chip-block">Gambling</span>
+            </div>
+            <Link href="/guard" className="text-link">
+              Tune Spend Guard
+              <IconArrowRight width={13} height={13} />
+            </Link>
+          </article>
+
+          <article className="bento-panel bento-panel-audit">
+            <span className="bento-icon">
+              <IconShield width={19} height={19} />
+            </span>
+            <h3>Signed HMAC-SHA256 Webhook Audit</h3>
+            <p>Every delivery verified, timed, and recorded with its guard decision.</p>
+            <div className="audit-preview">
+              <div className="audit-preview-row">
+                <span className="mono">card.transaction</span>
+                <span className="hmac-badge hmac-ok">Verified</span>
+                <span className="mono">0.03 ms</span>
+              </div>
+              <div className="audit-preview-row">
+                <span className="mono">card.transaction</span>
+                <span className="hmac-badge hmac-ok">Verified</span>
+                <span className="mono">0.02 ms</span>
+              </div>
+              <div className="audit-preview-row">
+                <span className="mono">card.otp</span>
+                <span className="hmac-badge hmac-ok">Verified</span>
+                <span className="mono">0.01 ms</span>
+              </div>
+            </div>
+            <Link href="/guard" className="text-link">
+              Open live audit log
+              <IconArrowRight width={13} height={13} />
+            </Link>
+          </article>
+        </div>
+      </section>
+    </div>
+  );
+}

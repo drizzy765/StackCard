@@ -1,5 +1,5 @@
-import { FundView } from "@/components/views/FundView";
+import { LandingView } from "@/components/views/LandingView";
 
 export default function HomePage() {
-  return <FundView />;
+  return <LandingView />;
 }
