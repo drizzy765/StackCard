@@ -14,7 +14,6 @@ import type { VibedMode } from "@/lib/api-types";
 type SessionContextValue = {
   ready: boolean;
   mode: VibedMode;
-  setMode: (mode: VibedMode) => void;
   apiBase: string;
   clientRef: string;
   activeCardId: string | null;
@@ -32,23 +31,12 @@ function makeClientRef(): string {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const [mode, setModeState] = useState<VibedMode>("sandbox");
   const [clientRef, setClientRef] = useState("");
   const [activeCardId, setActiveCardIdState] = useState<string | null>(null);
 
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const urlMode = params.get("mode");
-      const storedMode = window.localStorage.getItem("stackcard.mode");
-      const nextMode: VibedMode =
-        urlMode === "live" || urlMode === "sandbox"
-          ? urlMode
-          : storedMode === "live"
-            ? "live"
-            : "sandbox";
-      setModeState(nextMode);
-
       let ref = window.localStorage.getItem("stackcard.clientRef");
       if (!ref) {
         ref = makeClientRef();
@@ -71,15 +59,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const setMode = useCallback((next: VibedMode) => {
-    setModeState(next);
-    try {
-      window.localStorage.setItem("stackcard.mode", next);
-    } catch {
-      // Storage can be unavailable in private contexts; mode still works in memory.
-    }
-  }, []);
-
   const setActiveCardId = useCallback((cardId: string | null) => {
     setActiveCardIdState(cardId);
     try {
@@ -89,21 +68,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         window.localStorage.removeItem("stackcard.activeCardId");
       }
     } catch {
-      // Ignore storage failures.
+      // Storage can be unavailable in private contexts; state still works in memory.
     }
   }, []);
 
   const value = useMemo<SessionContextValue>(
     () => ({
       ready,
-      mode,
-      setMode,
-      apiBase: mode === "sandbox" ? "/api/sandbox" : "/api",
+      mode: "live",
+      apiBase: "/api",
       clientRef,
       activeCardId,
       setActiveCardId,
     }),
-    [ready, mode, setMode, clientRef, activeCardId, setActiveCardId],
+    [ready, clientRef, activeCardId, setActiveCardId],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

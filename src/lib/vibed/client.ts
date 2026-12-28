@@ -73,6 +73,36 @@ export type VibedCardList = {
   data?: VibedCard[];
 };
 
+export type VibedCardReveal = {
+  id: string;
+  status?: string;
+  last4?: string | null;
+  expiry?: string | null;
+  number?: string;
+  cvv?: string;
+  billing_address?: string;
+  details_url?: string;
+  activation_pending?: boolean;
+  [key: string]: unknown;
+};
+
+export type VibedCardTransaction = {
+  id?: string;
+  description?: string;
+  merchant?: string;
+  amount_usd?: number;
+  status?: string;
+  decline_reason?: string | null;
+  date?: string;
+  [key: string]: unknown;
+};
+
+export type VibedCardTransactionsResponse = {
+  data?: VibedCardTransaction[];
+  stale?: boolean;
+  as_of?: string | null;
+};
+
 export type VibedWalletCode = {
   id: string;
   status: "link" | "manual" | string;
@@ -209,6 +239,16 @@ export class VibedClient {
 
   getCard(cardId: string): Promise<VibedCard> {
     return this.get<VibedCard>(`/cards/${encodeURIComponent(cardId)}`);
+  }
+
+  getCardReveal(cardId: string): Promise<VibedCardReveal> {
+    return this.get<VibedCardReveal>(`/cards/${encodeURIComponent(cardId)}?reveal=true`);
+  }
+
+  getCardTransactions(cardId: string): Promise<VibedCardTransactionsResponse> {
+    return this.get<VibedCardTransactionsResponse>(
+      `/cards/${encodeURIComponent(cardId)}/transactions`,
+    );
   }
 
   listCards(clientRef?: string): Promise<VibedCardList> {

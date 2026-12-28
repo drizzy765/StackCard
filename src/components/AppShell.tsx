@@ -2,85 +2,157 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
-import { SessionProvider, useSession } from "@/components/session";
-import { BrandMark } from "@/components/icons";
+import { useEffect, useState, type ReactNode } from "react";
+import { BrandMark, IconArrowRight, IconClose, IconMenu } from "@/components/icons";
+import { SessionProvider } from "@/components/session";
 
-const TABS = [
-  { href: "/", label: "Issue virtual card" },
-  { href: "/card", label: "Virtual card control" },
+const NAV_LINKS = [
+  { href: "/fund", label: "Fund & Issue" },
+  { href: "/card", label: "Virtual Card" },
   { href: "/guard", label: "Spend Guard" },
+  { href: "/sandbox", label: "Sandbox" },
 ];
 
 function Chrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { mode, setMode, ready } = useSession();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const isSandbox = Boolean(pathname?.startsWith("/sandbox"));
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
+  function isActive(href: string): boolean {
+    if (href === "/") return pathname === "/";
+    if (href === "/fund") return pathname === "/fund";
+    return Boolean(pathname?.startsWith(href));
+  }
 
   return (
-    <div className="app-shell">
-      <div className="app-ambient" aria-hidden="true" />
-      <header className="topbar">
-        <Link href="/" className="brand" aria-label="StackCard home">
-          <BrandMark className="brand-mark" />
-          <span>StackCard</span>
-        </Link>
+    <div className="site-shell">
+      <header className="site-header">
+        <div className="nav-inner">
+          <Link href="/" className="brand" aria-label="StackCard home">
+            <BrandMark className="brand-mark" />
+            <span className="brand-word">StackCard</span>
+          </Link>
 
-        <nav className="nav-tabs" aria-label="Primary">
-          {TABS.map((tab) => {
-            const active =
-              tab.href === "/" ? pathname === "/" : pathname?.startsWith(tab.href);
-            return (
+          <nav className="nav-center" aria-label="Primary">
+            {NAV_LINKS.map((link) => (
               <Link
-                key={tab.href}
-                href={tab.href}
-                className="nav-tab"
-                aria-current={active ? "page" : undefined}
+                key={link.href}
+                href={link.href}
+                className="nav-link"
+                aria-current={isActive(link.href) ? "page" : undefined}
               >
-                {tab.label}
+                {link.label}
               </Link>
-            );
-          })}
-        </nav>
+            ))}
+          </nav>
 
-        <div className="topbar-right">
-          <div
-            className="mode-toggle"
-            role="group"
-            aria-label="Vibed API mode"
-            title="Sandbox uses vbd_test_ keys and costs $0. Live uses vbd_live_ keys and real funds."
-          >
+          <div className="nav-actions">
+            {isSandbox ? (
+              <span className="sandbox-badge">
+                <span className="status-dot status-dot-amber" aria-hidden="true" />
+                Sandbox · simulated
+              </span>
+            ) : (
+              <>
+                <span className="network-pill">
+                  <span className="status-dot status-dot-emerald" aria-hidden="true" />
+                  Solana Mainnet
+                </span>
+                <Link href="/fund" className="btn btn-gold btn-nav">
+                  Issue Virtual Card
+                  <IconArrowRight width={14} height={14} />
+                </Link>
+              </>
+            )}
             <button
               type="button"
-              className={`mode-btn sandbox ${mode === "sandbox" ? "is-active" : ""}`}
-              aria-pressed={mode === "sandbox"}
-              onClick={() => setMode("sandbox")}
-              disabled={!ready}
+              className="menu-toggle"
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav-drawer"
+              onClick={() => setMenuOpen((open) => !open)}
             >
-              Sandbox
-            </button>
-            <button
-              type="button"
-              className={`mode-btn live ${mode === "live" ? "is-active" : ""}`}
-              aria-pressed={mode === "live"}
-              onClick={() => setMode("live")}
-              disabled={!ready}
-            >
-              Live
+              {menuOpen ? <IconClose width={20} height={20} /> : <IconMenu width={20} height={20} />}
             </button>
           </div>
         </div>
+
+        {menuOpen ? (
+          <>
+            <button
+              type="button"
+              className="drawer-scrim"
+              aria-label="Close menu"
+              onClick={() => setMenuOpen(false)}
+            />
+            <div id="mobile-nav-drawer" className="mobile-drawer">
+              <nav className="mobile-nav" aria-label="Mobile">
+                {NAV_LINKS.map((link) => (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="mobile-nav-link"
+                    aria-current={isActive(link.href) ? "page" : undefined}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    {link.label}
+                    <IconArrowRight width={15} height={15} />
+                  </Link>
+                ))}
+              </nav>
+              {isSandbox ? (
+                <span className="sandbox-badge sandbox-badge-drawer">
+                  <span className="status-dot status-dot-amber" aria-hidden="true" />
+                  Sandbox · simulated
+                </span>
+              ) : (
+                <>
+                  <span className="network-pill sandbox-badge-drawer">
+                    <span className="status-dot status-dot-emerald" aria-hidden="true" />
+                    Solana Mainnet
+                  </span>
+                  <Link
+                    href="/fund"
+                    className="btn btn-gold btn-block"
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    Issue Virtual Card
+                    <IconArrowRight width={14} height={14} />
+                  </Link>
+                </>
+              )}
+            </div>
+          </>
+        ) : null}
       </header>
 
-      <main className="app-main">{children}</main>
+      <main className="site-main">
+        <div className="container">{children}</div>
+      </main>
 
-      <footer className="app-footer">
-        <span>
-          StackCard routes stablecoins from any chain into Solana USDC and issues a
-          Vibed-powered virtual card.
-        </span>
-        <Link href="/sandbox" className="footer-link">
-          30-second sandbox demo
-        </Link>
+      <footer className="site-footer">
+        <div className="container site-footer-inner">
+          <span>StackCard · Solana virtual cards issued through Vibed</span>
+          <span className="site-footer-links">
+            <Link href="/fund">Fund &amp; Issue</Link>
+            <Link href="/card">Virtual Card</Link>
+            <Link href="/guard">Spend Guard</Link>
+            <Link href="/sandbox">Sandbox</Link>
+          </span>
+        </div>
       </footer>
     </div>
   );
