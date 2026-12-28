@@ -21,6 +21,8 @@ export type HandleWebhookInput = {
   secret: string;
   store: WebhookStore;
   freezeCard: FreezeCardFn;
+  /** Deterministic evaluation clock (epoch ms); defaults to Date.now(). */
+  nowMs?: number;
 };
 
 export type GuardSummary = {
@@ -52,10 +54,45 @@ function roundMs(ms: number): number {
   return Math.round(ms * 10000) / 10000;
 }
 
+function readPaymentId(data: Record<string, unknown>): string | null {
+  if (typeof data.payment_id === "string" && data.payment_id.length > 0) {
+    return data.payment_id;
+  }
+  const payment = data.payment;
+  if (payment && typeof payment === "object" && !Array.isArray(payment)) {
+    const id = (payment as Record<string, unknown>).id;
+    if (typeof id === "string" && id.length > 0) {
+      return id;
+    }
+  }
+  return null;
+}
+
+async function applyPendingGuardRules(
+  store: WebhookStore,
+  paymentId: string | null,
+  cardId: string,
+): Promise<void> {
+  if (!paymentId) return;
+  try {
+    const pending = await store.getPendingGuardRules(paymentId);
+    if (pending) {
+      await store.setRules(cardId, pending);
+      await store.deletePendingGuardRules(paymentId);
+    }
+  } catch {
+    // Pending rules are best-effort; never block webhook acknowledgement.
+  }
+}
+
 export async function handleVibedWebhook(
   input: HandleWebhookInput,
 ): Promise<HandleWebhookResult> {
-  const receivedAt = new Date().toISOString();
+  const nowMs =
+    typeof input.nowMs === "number" && Number.isFinite(input.nowMs)
+      ? input.nowMs
+      : Date.now();
+  const receivedAt = new Date(nowMs).toISOString();
   const hmacStart = performance.now();
   const signatureValid = verifyVibedSignature(input.rawBody, input.signature, input.secret);
   const hmacVerifyMs = roundMs(performance.now() - hmacStart);
@@ -168,7 +205,15 @@ export async function handleVibedWebhook(
 
     if (cardId && chargeUsd > 0 && isApprovedTransaction(event.data)) {
       const card = await input.store.getCard(cardId);
-      if (card) {
+      if (card && card.frozen) {
+        auditDecision = "ignored";
+        auditReasons = ["card_already_frozen"];
+        guardSummary = {
+          action: "ignored",
+          reasons: ["card_already_frozen"],
+          chargeUsd,
+        };
+      } else if (card) {
         const guardStart = performance.now();
         const decision = evaluateSpendGuard({
           rules: card.rules,
@@ -177,6 +222,8 @@ export async function handleVibedWebhook(
           chargeUsd,
           merchant,
           category,
+          recentTransactionTimestamps: card.recentTransactionTimestamps,
+          nowMs,
         });
         guardDecisionMs = roundMs(performance.now() - guardStart);
 
@@ -220,6 +267,7 @@ export async function handleVibedWebhook(
           }
 
           await input.store.addSpend(cardId, decision.chargeUsd);
+          await input.store.recordTransactionTimestamp(cardId, nowMs);
           await input.store.markFrozen(cardId);
           await input.store.recordFreeze({
             cardId,
@@ -241,6 +289,7 @@ export async function handleVibedWebhook(
           };
         } else {
           await input.store.addSpend(cardId, decision.chargeUsd);
+          await input.store.recordTransactionTimestamp(cardId, nowMs);
           auditDecision = "allow";
           auditReasons = [];
           guardSummary = {
@@ -291,6 +340,7 @@ export async function handleVibedWebhook(
         cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
         status: "active",
       });
+      await applyPendingGuardRules(input.store, readPaymentId(event.data), cardId);
     }
     auditReasons = ["payment_completed"];
   } else if (event.type === "card.issued") {
@@ -303,6 +353,7 @@ export async function handleVibedWebhook(
         status:
           typeof event.data.status === "string" ? event.data.status : "active",
       });
+      await applyPendingGuardRules(input.store, readPaymentId(event.data), cardId);
     }
     auditReasons = ["virtual_card_issued"];
   } else if (event.type === "card.failed") {

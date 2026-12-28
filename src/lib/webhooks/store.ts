@@ -12,6 +12,7 @@ export type CardGuardState = {
   dailySpendDate: string;
   frozen: boolean;
   rules: GuardRules;
+  recentTransactionTimestamps: number[];
 };
 
 export type CardGuardStateSeed = {
@@ -21,6 +22,7 @@ export type CardGuardStateSeed = {
   rules: GuardRules;
   dailySpendUsd?: number;
   dailySpendDate?: string;
+  recentTransactionTimestamps?: number[];
 };
 
 export type FreezeAuditRecord = {
@@ -132,6 +134,7 @@ export interface WebhookStore {
   setRules(cardId: string, rules: GuardRules): Promise<CardGuardState>;
   listCards(): Promise<CardGuardState[]>;
   addSpend(cardId: string, chargeUsd: number): Promise<number>;
+  recordTransactionTimestamp(cardId: string, atMs: number): Promise<void>;
   markFrozen(cardId: string): Promise<void>;
   setFrozen(cardId: string, frozen: boolean): Promise<void>;
   recordFreeze(audit: FreezeAuditRecord): Promise<void>;
@@ -153,6 +156,34 @@ export interface WebhookStore {
     depositAddress: string,
     update: BridgeQuoteStatusUpdate,
   ): Promise<void>;
+  setPendingGuardRules(paymentId: string, rules: GuardRules): Promise<void>;
+  getPendingGuardRules(paymentId: string): Promise<GuardRules | null>;
+  deletePendingGuardRules(paymentId: string): Promise<void>;
+}
+
+/** Retain velocity timestamps for 24h; the longest allowed velocity window is 24h. */
+export const TRANSACTION_TIMESTAMP_RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_RECENT_TRANSACTION_TIMESTAMPS = 1000;
+
+function sanitizeTimestamps(
+  timestamps: unknown,
+  atMs?: number,
+): number[] {
+  if (!Array.isArray(timestamps)) {
+    return [];
+  }
+  const cutoff =
+    typeof atMs === "number" && Number.isFinite(atMs)
+      ? atMs - TRANSACTION_TIMESTAMP_RETENTION_MS
+      : -Infinity;
+  const cleaned = timestamps
+    .map((value) => (typeof value === "number" ? value : Number(value)))
+    .filter(
+      (value) =>
+        typeof value === "number" && Number.isFinite(value) && value >= cutoff,
+    )
+    .sort((a, b) => a - b);
+  return cleaned.slice(-MAX_RECENT_TRANSACTION_TIMESTAMPS);
 }
 
 export const MAX_AUDIT_ENTRIES = 250;
@@ -178,6 +209,7 @@ export class MemoryWebhookStore implements WebhookStore {
   private readonly paymentIntents = new Map<string, PaymentIntentRecord>();
   private readonly bridgeQuotes = new Map<string, BridgeQuoteRecord>();
   private readonly cardRecords = new Map<string, UpsertCardRecordInput>();
+  private readonly pendingGuards = new Map<string, GuardRules>();
   readonly auditLog: FreezeAuditRecord[] = [];
   readonly otps: Array<{ cardId: string; code: string; kind: string }> = [];
 
@@ -198,6 +230,9 @@ export class MemoryWebhookStore implements WebhookStore {
       dailySpendDate: state.dailySpendDate ?? today,
       frozen: state.frozen,
       rules: cloneRules(state.rules),
+      recentTransactionTimestamps: sanitizeTimestamps(
+        state.recentTransactionTimestamps ?? [],
+      ),
     });
     this.cardRecords.set(state.cardId, {
       vibedCardId: state.cardId,
@@ -239,6 +274,7 @@ export class MemoryWebhookStore implements WebhookStore {
       dailySpendDate,
       frozen: card.frozen,
       rules: cloneRules(card.rules),
+      recentTransactionTimestamps: sanitizeTimestamps(card.recentTransactionTimestamps),
     };
   }
 
@@ -253,6 +289,7 @@ export class MemoryWebhookStore implements WebhookStore {
           dailySpendDate: utcDateKey(),
           frozen: this.cardRecords.get(cardId)?.frozen ?? false,
           rules: cloneRules(rules),
+          recentTransactionTimestamps: [],
         };
     this.cards.set(cardId, next);
     if (!this.cardRecords.has(cardId)) {
@@ -291,6 +328,16 @@ export class MemoryWebhookStore implements WebhookStore {
     card.cumulativeSpendUsd = Math.round((card.cumulativeSpendUsd + chargeUsd) * 100) / 100;
     card.dailySpendUsd = Math.round((card.dailySpendUsd + chargeUsd) * 100) / 100;
     return card.cumulativeSpendUsd;
+  }
+
+  async recordTransactionTimestamp(cardId: string, atMs: number): Promise<void> {
+    if (typeof atMs !== "number" || !Number.isFinite(atMs)) return;
+    const card = this.cards.get(cardId);
+    if (!card) return;
+    card.recentTransactionTimestamps = sanitizeTimestamps(
+      [...card.recentTransactionTimestamps, atMs],
+      atMs,
+    );
   }
 
   async markFrozen(cardId: string): Promise<void> {
@@ -482,6 +529,19 @@ export class MemoryWebhookStore implements WebhookStore {
         }
       }
     }
+  }
+
+  async setPendingGuardRules(paymentId: string, rules: GuardRules): Promise<void> {
+    this.pendingGuards.set(paymentId, cloneRules(rules));
+  }
+
+  async getPendingGuardRules(paymentId: string): Promise<GuardRules | null> {
+    const rules = this.pendingGuards.get(paymentId);
+    return rules ? cloneRules(rules) : null;
+  }
+
+  async deletePendingGuardRules(paymentId: string): Promise<void> {
+    this.pendingGuards.delete(paymentId);
   }
 }
 

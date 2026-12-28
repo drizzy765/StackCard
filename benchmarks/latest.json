@@ -1,0 +1,507 @@
+{
+  "generated_at": "2026-12-28T19:11:15.619Z",
+  "reproduce": "npm run benchmark",
+  "environment": {
+    "node": "v22.23.5",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "part_a": {
+    "description": "Live Relay v3 EXACT_OUTPUT quotes for $15.34 Solana USDC across all eight supported source chains with valid non-zero refundTo.",
+    "status": "ok",
+    "skip_reason": null,
+    "endpoint": "https://api.relay.link/quote/v3",
+    "relay_api_key_configured": true,
+    "request": {
+      "trade_type": "EXACT_OUTPUT",
+      "destination_chain": "Solana",
+      "destination_currency": "USDC",
+      "amount_usd": 15.34,
+      "amount_base_units": "15340000",
+      "refund_to_policy": "valid non-zero origin-chain refundTo required for every deposit-address quote",
+      "samples_per_chain": 3,
+      "chains": [
+        "base",
+        "arbitrum",
+        "polygon",
+        "ethereum",
+        "tron",
+        "bsc",
+        "gnosis",
+        "hyperliquid"
+      ]
+    },
+    "fee_methodology": "effective_bridge_fee_percent = (Relay source amountUsd - Relay exact output amountUsd) / exact output amountUsd * 100",
+    "chains": [
+      {
+        "chain": "base",
+        "name": "Base",
+        "chain_id": 8453,
+        "token_symbol": "USDC",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          2084.9225,
+          392.449,
+          379.1543
+        ],
+        "latency_ms": 392.449,
+        "latency_p50_ms": 392.449,
+        "latency_p95_ms": 2084.9225,
+        "source_amount": {
+          "base_units": "15366097",
+          "formatted": "15.366097",
+          "symbol": "USDC",
+          "usd": 15.363116
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.337131
+        },
+        "effective_bridge_fee_percent": 0.1694,
+        "eta_seconds": 1,
+        "request_id": "0x1798485077ba83450d4cc56db2d60947eff752727649059be2d55749d667d7d0",
+        "deposit_address": "0xfd0A91d7d82f18BC97bFE437AA8069904074cc23",
+        "error": null
+      },
+      {
+        "chain": "arbitrum",
+        "name": "Arbitrum",
+        "chain_id": 42161,
+        "token_symbol": "USDC",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          472.8739,
+          358.3655,
+          411.4899
+        ],
+        "latency_ms": 411.4899,
+        "latency_p50_ms": 411.4899,
+        "latency_p95_ms": 472.8739,
+        "source_amount": {
+          "base_units": "15369548",
+          "formatted": "15.369548",
+          "symbol": "USDC",
+          "usd": 15.366828
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.337131
+        },
+        "effective_bridge_fee_percent": 0.1936,
+        "eta_seconds": 1,
+        "request_id": "0x1798485079890b73a2b349b0f0306cb8fefa5c9dbb6622713fc5b3354596cd98",
+        "deposit_address": "0xa4976FA1D4b60B80c922c2Fe7B0bbE3e0912De9e",
+        "error": null
+      },
+      {
+        "chain": "polygon",
+        "name": "Polygon",
+        "chain_id": 137,
+        "token_symbol": "USDC",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          354.9492,
+          418.6731,
+          416.3914
+        ],
+        "latency_ms": 416.3914,
+        "latency_p50_ms": 416.3914,
+        "latency_p95_ms": 418.6731,
+        "source_amount": {
+          "base_units": "15367446",
+          "formatted": "15.367446",
+          "symbol": "USDC",
+          "usd": 15.364373
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.337009
+        },
+        "effective_bridge_fee_percent": 0.1784,
+        "eta_seconds": 1,
+        "request_id": "0x179848508153547acfe10e00c905fa0c851d8c0f09f606ef6494b15e517e6fc5",
+        "deposit_address": "0xcC1F77D2a8Fbf703aE052B03acE943695168f892",
+        "error": null
+      },
+      {
+        "chain": "ethereum",
+        "name": "Ethereum",
+        "chain_id": 1,
+        "token_symbol": "USDC",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          363.6121,
+          468.7283,
+          693.5058
+        ],
+        "latency_ms": 468.7283,
+        "latency_p50_ms": 468.7283,
+        "latency_p95_ms": 693.5058,
+        "source_amount": {
+          "base_units": "16094502",
+          "formatted": "16.094502",
+          "symbol": "USDC",
+          "usd": 16.091283
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.336088
+        },
+        "effective_bridge_fee_percent": 4.9243,
+        "eta_seconds": 1,
+        "request_id": "0x1798485082c39b973cc5a47e9466674f99c923416c920d54f9cdc57942ebab78",
+        "deposit_address": "0x885570a9c7b9373B722A8bF826eA3F6842422B6F",
+        "error": null
+      },
+      {
+        "chain": "tron",
+        "name": "TRON",
+        "chain_id": 728126428,
+        "token_symbol": "USDT",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          411.9454,
+          671.5018,
+          372.7881
+        ],
+        "latency_ms": 411.9454,
+        "latency_p50_ms": 411.9454,
+        "latency_p95_ms": 671.5018,
+        "source_amount": {
+          "base_units": "17711559",
+          "formatted": "17.711559",
+          "symbol": "USDT",
+          "usd": 17.691651
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.336088
+        },
+        "effective_bridge_fee_percent": 15.3596,
+        "eta_seconds": 1,
+        "request_id": "0x179848508556952760da3a4bbfd04ad7712b010e99c78422f2fc6063636bd62c",
+        "deposit_address": "TVXMFKnMa5BMbeihE8Xz5wKkCz98bnMsJf",
+        "error": null
+      },
+      {
+        "chain": "bsc",
+        "name": "BNB",
+        "chain_id": 56,
+        "token_symbol": "USDT",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          594.5135,
+          636.551,
+          391.1751
+        ],
+        "latency_ms": 594.5135,
+        "latency_p50_ms": 594.5135,
+        "latency_p95_ms": 636.551,
+        "source_amount": {
+          "base_units": "15397941639546139908",
+          "formatted": "15.397941639546139908",
+          "symbol": "USDT",
+          "usd": 15.381404
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.336963
+        },
+        "effective_bridge_fee_percent": 0.2898,
+        "eta_seconds": 1,
+        "request_id": "0x1798485087d3faed8e2f4a6ead00fe968f5fe346b7551329aefa425d0fc2638b",
+        "deposit_address": "0x5BD41776267eb1267495B301bd115a4dCf099F70",
+        "error": null
+      },
+      {
+        "chain": "gnosis",
+        "name": "Gnosis",
+        "chain_id": 100,
+        "token_symbol": "USDC",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          457.8064,
+          374.8239,
+          416.5579
+        ],
+        "latency_ms": 416.5579,
+        "latency_p50_ms": 416.5579,
+        "latency_p95_ms": 457.8064,
+        "source_amount": {
+          "base_units": "15401468",
+          "formatted": "15.401468",
+          "symbol": "USDC",
+          "usd": 15.398388
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.336932
+        },
+        "effective_bridge_fee_percent": 0.4007,
+        "eta_seconds": 1,
+        "request_id": "0x179848508915edf0377d0ffb070ddf86074a3812e3da3cc78e88a956b3a626c4",
+        "deposit_address": "0xf52890dF88A15a1F514BC6B33f37f06B27eAC661",
+        "error": null
+      },
+      {
+        "chain": "hyperliquid",
+        "name": "Hyperliquid",
+        "chain_id": 1337,
+        "token_symbol": "USDC",
+        "status": "verified",
+        "http_status": 200,
+        "samples_attempted": 3,
+        "samples_ok": 3,
+        "rate_limited_samples": 0,
+        "samples_ms": [
+          810.0025,
+          641.2911,
+          642.5836
+        ],
+        "latency_ms": 642.5836,
+        "latency_p50_ms": 642.5836,
+        "latency_p95_ms": 810.0025,
+        "source_amount": {
+          "base_units": "1636618800",
+          "formatted": "16.366188",
+          "symbol": "USDC",
+          "usd": 16.363146
+        },
+        "exact_receive": {
+          "base_units": "15340000",
+          "formatted": "15.34",
+          "usd": 15.337208
+        },
+        "effective_bridge_fee_percent": 6.6892,
+        "eta_seconds": 1,
+        "request_id": "0x17984850912ff44c1efef95ba7426843734b8203cdebd2522c39ae27ba843ca0",
+        "deposit_address": "0x69b6274373f1456E2D4f279b0e60d0170B1c5669",
+        "error": null
+      }
+    ],
+    "summary": {
+      "chains_total": 8,
+      "chains_verified": 8,
+      "chains_fully_verified": 8,
+      "quote_samples_attempted": 24,
+      "quote_samples_ok": 24,
+      "rate_limited_samples": 0,
+      "quote_latency_ms": {
+        "n": 24,
+        "min_ms": 354.9492,
+        "p50_ms": 416.5579,
+        "p95_ms": 810.0025,
+        "p99_ms": 2084.9225,
+        "max_ms": 2084.9225,
+        "mean_ms": 551.5273
+      },
+      "chain_median_latency_ms": {
+        "n": 8,
+        "min_ms": 392.449,
+        "p50_ms": 416.3914,
+        "p95_ms": 642.5836,
+        "p99_ms": 642.5836,
+        "max_ms": 642.5836,
+        "mean_ms": 469.3324
+      }
+    }
+  },
+  "part_b": {
+    "description": "1,000 labeled adversarial and benign webhook cases processed through the real constant-time HMAC-SHA256 verifier and Spend Guard engine.",
+    "labeled_cases_total": 1000,
+    "webhook_deliveries_total": 1649,
+    "freeze_calls_total": 600,
+    "store": "MemoryWebhookStore",
+    "methodology": "Each webhook is signed with HMAC-SHA256 and passed through handleVibedWebhook. Freeze transport is an in-process mock, so timings exclude network, Postgres, and Vibed freeze RTT. Decision latency is end-to-end handler time; guard engine latency is the handler's evaluateSpendGuard timing; HMAC latency is verifyVibedSignature timing recorded in the audit row.",
+    "metrics": {
+      "fraud_auto_freeze_rate_percent": 100,
+      "benign_false_freeze_rate_percent": 0,
+      "spoofed_signature_rejection_percent": 100,
+      "replay_deduplication_percent": 100,
+      "decision_latency_ms": {
+        "n": 1649,
+        "min_ms": 0.0236,
+        "p50_ms": 0.1279,
+        "p95_ms": 0.4904,
+        "p99_ms": 1.9144,
+        "max_ms": 6.6674,
+        "mean_ms": 0.2017
+      },
+      "guard_engine_latency_ms": {
+        "n": 1350,
+        "min_ms": 0.0072,
+        "p50_ms": 0.0148,
+        "p95_ms": 0.0443,
+        "p99_ms": 0.2291,
+        "max_ms": 1.8482,
+        "mean_ms": 0.0253
+      },
+      "hmac_verify_latency_ms": {
+        "n": 1549,
+        "min_ms": 0.0123,
+        "p50_ms": 0.0233,
+        "p95_ms": 0.0773,
+        "p99_ms": 0.2443,
+        "max_ms": 1.8046,
+        "mean_ms": 0.0348
+      },
+      "engine_decision_samples": 1350,
+      "hmac_verify_samples": 1549
+    },
+    "categories": [
+      {
+        "id": "micro_probe",
+        "label": "Micro-probe / card-testing attacks",
+        "labeled_cases": 200,
+        "deliveries": 200,
+        "expected": "Auto-freeze with MICRO_PROBE_DETECTED",
+        "observed": {
+          "frozen": 200,
+          "reason_matched": 200,
+          "successful_cases": 200
+        },
+        "success_count": 200,
+        "rate_percent": 100,
+        "notes": "$0.50-$1.99 charges from unknown merchants, including $0.62, $0.99, $1.00, and $1.99."
+      },
+      {
+        "id": "merchant_drift",
+        "label": "Merchant-drift piggybacks",
+        "labeled_cases": 150,
+        "deliveries": 300,
+        "expected": "Valid $2.20 DeepSeek charge allowed; secondary merchant freezes with MERCHANT_LOCK_VIOLATION",
+        "observed": {
+          "valid_deepseek_allowed": 150,
+          "piggyback_frozen": 150,
+          "lock_reason_matched": 150,
+          "micro_probe_reason_matched": 75,
+          "successful_cases": 150
+        },
+        "success_count": 150,
+        "rate_percent": 100,
+        "notes": "150 scenarios x 2 deliveries (valid control + unauthorized secondary merchant; half at $0.62 and half at $3-$8)."
+      },
+      {
+        "id": "velocity_burst",
+        "label": "Rapid-fire velocity bursts",
+        "labeled_cases": 100,
+        "deliveries": 499,
+        "expected": "First 3 charges allowed; 4th charge inside 60s freezes with VELOCITY_BURST; later charges ignored",
+        "observed": {
+          "first_three_allowed_scenarios": 100,
+          "burst_reason_matched": 100,
+          "later_charges_ignored": 99,
+          "successful_cases": 100
+        },
+        "success_count": 100,
+        "rate_percent": 100,
+        "notes": "100 bursts of 4-6 charges at $2.20 DeepSeek spaced 3s apart inside a 60s window."
+      },
+      {
+        "id": "cap_breaches",
+        "label": "Per-tx / daily / lifetime cap breaches",
+        "labeled_cases": 150,
+        "deliveries": 150,
+        "expected": "Auto-freeze with PER_TX_CAP_EXCEEDED, DAILY_CAP_EXCEEDED, or LIFETIME_CAP_EXCEEDED",
+        "observed": {
+          "per_tx_cap_exceeded": 50,
+          "daily_cap_exceeded": 50,
+          "lifetime_cap_exceeded": 50,
+          "successful_cases": 150
+        },
+        "success_count": 150,
+        "rate_percent": 100,
+        "notes": "50 per-transaction, 50 daily, and 50 lifetime cap breaches; each expected reason matched exactly."
+      },
+      {
+        "id": "forged_hmac",
+        "label": "Forged / tampered HMAC-SHA256 signatures",
+        "labeled_cases": 100,
+        "deliveries": 100,
+        "expected": "401 invalid_signature, rejected audit row, zero freeze calls",
+        "observed": {
+          "rejected_401": 100,
+          "audit_rejected": 100,
+          "freeze_calls": 0
+        },
+        "success_count": 100,
+        "rate_percent": 100,
+        "notes": "50 tampered payloads with a stale signature and 50 payloads signed with a forged secret."
+      },
+      {
+        "id": "replay",
+        "label": "Duplicate / replayed event_id webhooks",
+        "labeled_cases": 100,
+        "deliveries": 200,
+        "expected": "Second delivery returns duplicate:true with no second freeze",
+        "observed": {
+          "replay_attempts": 100,
+          "duplicates_detected": 100,
+          "original_deliveries_allowed": 100,
+          "duplicate_freeze_calls": 0
+        },
+        "success_count": 100,
+        "rate_percent": 100,
+        "notes": "100 replayed deliveries after 100 allowed original deliveries of the same event_id."
+      },
+      {
+        "id": "benign",
+        "label": "Legitimate benign AI/cloud charges",
+        "labeled_cases": 200,
+        "deliveries": 200,
+        "expected": "Allowed within caps; zero false freezes",
+        "observed": {
+          "allowed": 200,
+          "false_freezes": 0,
+          "small_authorized_charges": 20
+        },
+        "success_count": 200,
+        "rate_percent": 100,
+        "notes": "20 virtual cards x 10 charges across DeepSeek, Anthropic, Cursor, OpenAI, and Vercel; includes allowlisted sub-$2 charges."
+      }
+    ],
+    "invariants": {
+      "all_fraud_scenarios_auto_frozen": true,
+      "zero_benign_false_freezes": true,
+      "all_spoofed_signatures_rejected": true,
+      "all_replays_deduplicated": true,
+      "no_unexpected_freeze_calls": true,
+      "pass": true
+    }
+  }
+}

@@ -14,6 +14,7 @@ import {
   formatUsd,
   guardDecisionLabel,
   guardReasonLabel,
+  isCanonicalGuardReason,
   relativeTime,
   shorten,
 } from "@/lib/display";
@@ -157,6 +158,12 @@ export function SpendGuardView() {
   const [categoryAllowlist, setCategoryAllowlist] = useState<string[]>([]);
   const [categoryBlocklist, setCategoryBlocklist] = useState<string[]>([]);
 
+  const [microProbeProtection, setMicroProbeProtection] = useState(true);
+  const [microProbeThreshold, setMicroProbeThreshold] = useState("2");
+  const [singleMerchantLock, setSingleMerchantLock] = useState("");
+  const [velocityMaxTx, setVelocityMaxTx] = useState("3");
+  const [velocityWindowSec, setVelocityWindowSec] = useState("60");
+
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -178,6 +185,11 @@ export function SpendGuardView() {
     setMerchantBlocklist([...state.rules.merchantBlocklist]);
     setCategoryAllowlist([...state.rules.categoryAllowlist]);
     setCategoryBlocklist([...state.rules.categoryBlocklist]);
+    setMicroProbeProtection(state.rules.microProbeProtection ?? true);
+    setMicroProbeThreshold(String(state.rules.microProbeThresholdUsd ?? 2));
+    setSingleMerchantLock(state.rules.singleMerchantLock ?? "");
+    setVelocityMaxTx(String(state.rules.velocityMaxTx ?? 3));
+    setVelocityWindowSec(String(state.rules.velocityWindowSec ?? 60));
   }, []);
 
   const loadGuard = useCallback(
@@ -269,6 +281,25 @@ export function SpendGuardView() {
       return;
     }
 
+    const microThreshold = Number(microProbeThreshold);
+    if (microProbeProtection && (!Number.isFinite(microThreshold) || microThreshold <= 0)) {
+      setSaveError("Micro-probe threshold must be a positive number while the detector is on.");
+      setSaveMessage(null);
+      return;
+    }
+    const velocityMax = Number(velocityMaxTx);
+    if (!Number.isInteger(velocityMax) || velocityMax < 1) {
+      setSaveError("Velocity max transactions must be a whole number of 1 or more.");
+      setSaveMessage(null);
+      return;
+    }
+    const velocityWindow = Number(velocityWindowSec);
+    if (!Number.isInteger(velocityWindow) || velocityWindow < 1) {
+      setSaveError("Velocity window must be a whole number of seconds, 1 or more.");
+      setSaveMessage(null);
+      return;
+    }
+
     const payload: GuardRulesPayload = {
       singleChargeLimitUsd: perTx,
       dailyCapUsd: daily,
@@ -277,6 +308,12 @@ export function SpendGuardView() {
       merchantBlocklist,
       categoryAllowlist,
       categoryBlocklist,
+      microProbeProtection,
+      microProbeThresholdUsd:
+        Number.isFinite(microThreshold) && microThreshold > 0 ? microThreshold : 2,
+      singleMerchantLock: singleMerchantLock.trim() ? singleMerchantLock.trim() : null,
+      velocityMaxTx: velocityMax,
+      velocityWindowSec: velocityWindow,
     };
 
     setSaving(true);
@@ -304,7 +341,8 @@ export function SpendGuardView() {
           Runaway spend stops <span className="gold-accent">at the virtual card.</span>
         </h1>
         <p className="page-lead">
-          Set per-transaction, daily, and lifetime caps plus merchant and category rules. Every
+          Set per-transaction, daily, and lifetime caps plus deterministic anti-fraud detectors:
+          micro-probe card-testing catch, single-merchant lock, and velocity burst breaker. Every
           signed Vibed webhook is verified with HMAC-SHA256 before the virtual card can be
           frozen automatically.
         </p>
@@ -445,6 +483,111 @@ export function SpendGuardView() {
                 </div>
               </div>
 
+              <div className="guard-antifraud">
+                <div className="guard-antifraud-head">
+                  <h3 className="panel-title panel-title-sm">Anti-Fraud Detectors</h3>
+                  <p className="panel-sub">
+                    Deterministic breakers that auto-freeze the virtual card and write a signed
+                    audit row with the exact trigger reason.
+                  </p>
+                </div>
+
+                <label className="toggle-row" htmlFor="micro-probe-toggle">
+                  <input
+                    id="micro-probe-toggle"
+                    type="checkbox"
+                    className="toggle-input"
+                    checked={microProbeProtection}
+                    onChange={(event) => setMicroProbeProtection(event.target.checked)}
+                  />
+                  <span className="toggle-track" aria-hidden="true" />
+                  <span className="toggle-copy">
+                    <span className="toggle-title">Micro-probe / card-testing detector</span>
+                    <span className="field-hint">
+                      Freezes any small charge at or below the threshold from a merchant not on
+                      the allowlist.
+                    </span>
+                  </span>
+                </label>
+
+                <div className="guard-caps">
+                  <div className="field">
+                    <label className="field-label" htmlFor="micro-probe-threshold">
+                      <span>Micro-probe threshold</span>
+                      <span className="field-hint-inline">Default $2.00</span>
+                    </label>
+                    <div className="input-prefixed">
+                      <span aria-hidden="true">$</span>
+                      <input
+                        id="micro-probe-threshold"
+                        className="input input-money"
+                        inputMode="decimal"
+                        disabled={!microProbeProtection}
+                        value={microProbeThreshold}
+                        onChange={(event) =>
+                          setMicroProbeThreshold(event.target.value.replace(/[^\d.]/g, ""))
+                        }
+                        placeholder="2"
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="velocity-max-tx">
+                      <span>Velocity max transactions</span>
+                      <span className="field-hint-inline">Default 3</span>
+                    </label>
+                    <input
+                      id="velocity-max-tx"
+                      className="input"
+                      inputMode="numeric"
+                      value={velocityMaxTx}
+                      onChange={(event) =>
+                        setVelocityMaxTx(event.target.value.replace(/[^\d]/g, ""))
+                      }
+                      placeholder="3"
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="velocity-window-sec">
+                      <span>Velocity window</span>
+                      <span className="field-hint-inline">Seconds · default 60</span>
+                    </label>
+                    <input
+                      id="velocity-window-sec"
+                      className="input"
+                      inputMode="numeric"
+                      value={velocityWindowSec}
+                      onChange={(event) =>
+                        setVelocityWindowSec(event.target.value.replace(/[^\d]/g, ""))
+                      }
+                      placeholder="60"
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label className="field-label" htmlFor="single-merchant-lock">
+                    <span>Single-merchant lock</span>
+                    <span className="field-hint-inline">
+                      Optional · exact vendor, case-insensitive
+                    </span>
+                  </label>
+                  <input
+                    id="single-merchant-lock"
+                    className="input"
+                    autoComplete="off"
+                    maxLength={100}
+                    placeholder="DeepSeek"
+                    value={singleMerchantLock}
+                    onChange={(event) => setSingleMerchantLock(event.target.value)}
+                  />
+                  <span className="field-hint">
+                    Leave blank to allow multiple merchants. Any charge from another merchant
+                    freezes the virtual card immediately.
+                  </span>
+                </div>
+              </div>
+
               <div className="guard-lists">
                 <ChipListEditor
                   id="merchant-allow"
@@ -577,7 +720,10 @@ export function SpendGuardView() {
                 </li>
                 <li>
                   <span className="step-index mono">03</span>
-                  <span>Spend Guard checks caps and rules, then freezes the virtual card via Vibed.</span>
+                  <span>
+                    Spend Guard checks caps, anti-fraud detectors, and rules, then freezes the
+                    virtual card via Vibed.
+                  </span>
                 </li>
               </ol>
             </section>
@@ -703,8 +849,15 @@ export function SpendGuardView() {
                       {entry.reasons.length > 0 ? (
                         <div className="reason-row">
                           {entry.reasons.map((reason) => (
-                            <span className="reason-chip" key={reason}>
+                            <span
+                              className={`reason-chip${isCanonicalGuardReason(reason) ? " reason-chip-canonical" : ""}`}
+                              key={reason}
+                              title={reason}
+                            >
                               {guardReasonLabel(reason)}
+                              {isCanonicalGuardReason(reason) ? (
+                                <code className="reason-chip-code mono">{reason}</code>
+                              ) : null}
                             </span>
                           ))}
                         </div>

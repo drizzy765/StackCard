@@ -77,7 +77,7 @@ describe("Webhook replay idempotency and runaway auto-freeze", () => {
     expect(freezeCard).toHaveBeenCalledTimes(1);
     expect(freezeCard).toHaveBeenCalledWith("pp_test_guard", "freeze-evt_runaway_1");
     expect(store.auditLog).toHaveLength(1);
-    expect(store.auditLog[0]?.reason).toMatch(/cumulative_cap|single_charge_limit/);
+    expect(store.auditLog[0]?.reason).toMatch(/LIFETIME_CAP_EXCEEDED|PER_TX_CAP_EXCEEDED/);
   });
 
   it("treats a duplicate event id as an idempotent replay with no second freeze", async () => {

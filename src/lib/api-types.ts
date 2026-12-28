@@ -305,6 +305,11 @@ export type GuardRulesPayload = {
   categoryAllowlist: string[];
   categoryBlocklist: string[];
   autoFreeze?: boolean;
+  microProbeProtection?: boolean;
+  microProbeThresholdUsd?: number;
+  singleMerchantLock?: string | null;
+  velocityMaxTx?: number;
+  velocityWindowSec?: number;
 };
 
 export type GuardStateResponse = {

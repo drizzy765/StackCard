@@ -75,6 +75,11 @@ function mapCardRow(card: CardRow, rules: GuardRulesRow): CardGuardState {
     categoryAllowlist: rules.categoryAllowlist ?? [],
     categoryBlocklist: rules.categoryBlocklist ?? [],
     autoFreeze: rules.autoFreeze,
+    microProbeProtection: rules.microProbeProtection,
+    microProbeThresholdUsd: num(rules.microProbeThresholdUsd),
+    singleMerchantLock: rules.singleMerchantLock,
+    velocityMaxTx: rules.velocityMaxTx,
+    velocityWindowSec: rules.velocityWindowSec,
   };
   return {
     cardId: card.vibedCardId,
@@ -83,6 +88,12 @@ function mapCardRow(card: CardRow, rules: GuardRulesRow): CardGuardState {
     dailySpendDate: today,
     frozen: card.frozen,
     rules: persistedRules,
+    recentTransactionTimestamps: Array.isArray(card.recentTxTimestamps)
+      ? card.recentTxTimestamps
+          .map((value) => (typeof value === "number" ? value : Number(value)))
+          .filter((value) => typeof value === "number" && Number.isFinite(value))
+          .sort((a, b) => a - b)
+      : [],
   };
 }
 
@@ -195,6 +206,7 @@ export class PostgresWebhookStore implements WebhookStore {
         dailySpendUsd: dbMoney(state.dailySpendUsd ?? 0),
         dailySpendDate: state.dailySpendDate ?? todayKey(),
         frozen: state.frozen,
+        recentTxTimestamps: state.recentTransactionTimestamps ?? [],
       })
       .where(eq(schema.cards.vibedCardId, state.cardId));
   }
@@ -278,6 +290,27 @@ export class PostgresWebhookStore implements WebhookStore {
       categoryAllowlist: rules.categoryAllowlist ?? [],
       categoryBlocklist: rules.categoryBlocklist ?? [],
       autoFreeze: rules.autoFreeze ?? true,
+      microProbeProtection: rules.microProbeProtection ?? true,
+      microProbeThresholdUsd: dbMoney(
+        typeof rules.microProbeThresholdUsd === "number" &&
+          Number.isFinite(rules.microProbeThresholdUsd) &&
+          rules.microProbeThresholdUsd > 0
+          ? rules.microProbeThresholdUsd
+          : 2,
+      ),
+      singleMerchantLock: rules.singleMerchantLock?.trim() || null,
+      velocityMaxTx:
+        typeof rules.velocityMaxTx === "number" &&
+        Number.isInteger(rules.velocityMaxTx) &&
+        rules.velocityMaxTx > 0
+          ? rules.velocityMaxTx
+          : 3,
+      velocityWindowSec:
+        typeof rules.velocityWindowSec === "number" &&
+        Number.isInteger(rules.velocityWindowSec) &&
+        rules.velocityWindowSec > 0
+          ? rules.velocityWindowSec
+          : 60,
       updatedAt: now,
     };
 
@@ -295,6 +328,11 @@ export class PostgresWebhookStore implements WebhookStore {
           categoryAllowlist: values.categoryAllowlist,
           categoryBlocklist: values.categoryBlocklist,
           autoFreeze: values.autoFreeze,
+          microProbeProtection: values.microProbeProtection,
+          microProbeThresholdUsd: values.microProbeThresholdUsd,
+          singleMerchantLock: values.singleMerchantLock,
+          velocityMaxTx: values.velocityMaxTx,
+          velocityWindowSec: values.velocityWindowSec,
           updatedAt: now,
         },
       });
@@ -329,6 +367,21 @@ export class PostgresWebhookStore implements WebhookStore {
       throw new Error(`Unknown card ${cardId}`);
     }
     return num(updated.cumulativeSpendUsd);
+  }
+
+  async recordTransactionTimestamp(cardId: string, atMs: number): Promise<void> {
+    if (typeof atMs !== "number" || !Number.isFinite(atMs)) return;
+    const cutoff = atMs - 24 * 60 * 60 * 1000;
+    await this.db
+      .update(schema.cards)
+      .set({
+        recentTxTimestamps: sql`COALESCE((
+          SELECT jsonb_agg(elem::bigint)
+          FROM jsonb_array_elements_text(COALESCE(${schema.cards.recentTxTimestamps}, '[]'::jsonb)) AS t(elem)
+          WHERE (elem)::bigint >= ${cutoff}
+        ), '[]'::jsonb) || jsonb_build_array(${atMs}::bigint)`,
+      })
+      .where(eq(schema.cards.vibedCardId, cardId));
   }
 
   async markFrozen(cardId: string): Promise<void> {
@@ -640,5 +693,30 @@ export class PostgresWebhookStore implements WebhookStore {
       .update(schema.bridgeQuotes)
       .set(values)
       .where(eq(schema.bridgeQuotes.depositAddress, depositAddress));
+  }
+
+  async setPendingGuardRules(paymentId: string, rules: GuardRules): Promise<void> {
+    await this.db
+      .insert(schema.pendingCardGuards)
+      .values({ paymentId, rules })
+      .onConflictDoUpdate({
+        target: schema.pendingCardGuards.paymentId,
+        set: { rules },
+      });
+  }
+
+  async getPendingGuardRules(paymentId: string): Promise<GuardRules | null> {
+    const rows = await this.db
+      .select({ rules: schema.pendingCardGuards.rules })
+      .from(schema.pendingCardGuards)
+      .where(eq(schema.pendingCardGuards.paymentId, paymentId))
+      .limit(1);
+    return rows[0]?.rules ?? null;
+  }
+
+  async deletePendingGuardRules(paymentId: string): Promise<void> {
+    await this.db
+      .delete(schema.pendingCardGuards)
+      .where(eq(schema.pendingCardGuards.paymentId, paymentId));
   }
 }

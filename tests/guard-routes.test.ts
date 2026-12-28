@@ -70,6 +70,11 @@ describe("/api/cards/[id]/guard", () => {
       merchantBlocklist: ["TEMU"],
       categoryAllowlist: ["software", "cloud"],
       categoryBlocklist: ["gambling"],
+      microProbeProtection: true,
+      microProbeThresholdUsd: 2,
+      singleMerchantLock: null,
+      velocityMaxTx: 3,
+      velocityWindowSec: 60,
     });
 
     const stored = await guardGET(
@@ -85,6 +90,38 @@ describe("/api/cards/[id]/guard", () => {
       params("pp_guard_1"),
     );
     expect((await alias.json()).rules.singleChargeLimitUsd).toBe(21);
+  });
+
+  it("persists and returns anti-fraud detector settings", async () => {
+    const response = await guardPUT(
+      putRequest({
+        singleChargeLimitUsd: 25,
+        dailyCapUsd: 50,
+        cumulativeCapUsd: 200,
+        merchantAllowlist: ["DeepSeek"],
+        microProbeProtection: false,
+        microProbeThresholdUsd: 1.5,
+        singleMerchantLock: "DeepSeek",
+        velocityMaxTx: 5,
+        velocityWindowSec: 30,
+      }),
+      params("pp_guard_af"),
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.rules).toMatchObject({
+      microProbeProtection: false,
+      microProbeThresholdUsd: 1.5,
+      singleMerchantLock: "DeepSeek",
+      velocityMaxTx: 5,
+      velocityWindowSec: 30,
+    });
+
+    const stored = await guardGET(
+      new Request("http://localhost/api/cards/pp_guard_af/guard"),
+      params("pp_guard_af"),
+    );
+    expect((await stored.json()).rules).toEqual(body.rules);
   });
 
   it("allows dailyCapUsd to be null so daily limits are disabled", async () => {
