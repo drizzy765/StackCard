@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { AppShell } from "@/components/AppShell";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "StackCard — Cross-chain Solana virtual card",
+  title: "StackCard — Cross-chain Solana virtual card with a Spend Guard",
   description:
-    "Fund a zero-KYC Solana virtual card from TRON, Base, BSC, Polygon, Arbitrum, Ethereum, Gnosis, or Hyperliquid in one transfer, with a metered-billing auto-freeze guard.",
+    "Fund a zero-KYC Solana virtual card from Base, Arbitrum, Polygon, Ethereum, TRON, or Solana USDC in one transfer, with live Relay quotes and a signed-webhook Spend Guard that auto-freezes the virtual card on runaway spend.",
 };
 
 export default function RootLayout({
@@ -26,7 +27,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-        {children}
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );
