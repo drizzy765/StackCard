@@ -25,7 +25,7 @@ describe("Auto-Freeze Spend Guard extended rules", () => {
       chargeUsd: 15.01,
     });
     expect(frozen.action).toBe("freeze");
-    expect(frozen.reasons).toEqual(["daily_cap"]);
+    expect(frozen.reasons).toEqual(["DAILY_CAP_EXCEEDED"]);
     expect(frozen.projectedDailyUsd).toBe(30.01);
   });
 
@@ -48,7 +48,7 @@ describe("Auto-Freeze Spend Guard extended rules", () => {
       merchant: "Stake.com Casino",
     });
     expect(decision.action).toBe("freeze");
-    expect(decision.reasons).toEqual(["merchant_blocked"]);
+    expect(decision.reasons).toEqual(["MERCHANT_BLOCKED"]);
   });
 
   it("keeps the merchant allowlist behavior and adds category rules", () => {
@@ -121,11 +121,11 @@ describe("Auto-Freeze Spend Guard extended rules", () => {
     });
     expect(decision.action).toBe("freeze");
     expect(decision.reasons).toEqual([
-      "single_charge_limit",
-      "cumulative_cap",
-      "daily_cap",
+      "PER_TX_CAP_EXCEEDED",
+      "LIFETIME_CAP_EXCEEDED",
+      "DAILY_CAP_EXCEEDED",
       "merchant_not_allowed",
-      "merchant_blocked",
+      "MERCHANT_BLOCKED",
       "category_blocked",
     ]);
   });

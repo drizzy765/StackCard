@@ -118,6 +118,47 @@ describe("webhook store factory", () => {
     });
     expect(await store.listFreezeAudit("pp_persist_card")).toHaveLength(1);
   });
+
+  it("MemoryWebhookStore persists anti-fraud rules, velocity timestamps, and pending guards", async () => {
+    const store = new MemoryWebhookStore();
+    const rules = {
+      cumulativeCapUsd: 200,
+      singleChargeLimitUsd: 25,
+      dailyCapUsd: 50,
+      merchantAllowlist: ["DeepSeek"],
+      merchantBlocklist: [],
+      categoryAllowlist: [],
+      categoryBlocklist: [],
+      microProbeProtection: true,
+      microProbeThresholdUsd: 1.75,
+      singleMerchantLock: "DeepSeek",
+      velocityMaxTx: 4,
+      velocityWindowSec: 45,
+    };
+    await store.setRules("pp_antifraud_store", rules);
+    const loaded = await store.getCard("pp_antifraud_store");
+    expect(loaded?.rules).toMatchObject({
+      microProbeProtection: true,
+      microProbeThresholdUsd: 1.75,
+      singleMerchantLock: "DeepSeek",
+      velocityMaxTx: 4,
+      velocityWindowSec: 45,
+    });
+
+    await store.recordTransactionTimestamp("pp_antifraud_store", 1_000);
+    await store.recordTransactionTimestamp("pp_antifraud_store", 2_000);
+    expect((await store.getCard("pp_antifraud_store"))?.recentTransactionTimestamps).toEqual([
+      1_000, 2_000,
+    ]);
+
+    await store.setPendingGuardRules("pay_pending_1", rules);
+    expect(await store.getPendingGuardRules("pay_pending_1")).toMatchObject({
+      singleMerchantLock: "DeepSeek",
+      velocityMaxTx: 4,
+    });
+    await store.deletePendingGuardRules("pay_pending_1");
+    expect(await store.getPendingGuardRules("pay_pending_1")).toBeNull();
+  });
 });
 
 describe("db migration script helpers", () => {

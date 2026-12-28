@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   integer,
@@ -10,6 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { GuardRules } from "@/lib/guard/engine";
 
 export const users = pgTable(
   "users",
@@ -82,6 +84,10 @@ export const cards = pgTable(
       .notNull()
       .default("0"),
     dailySpendDate: text("daily_spend_date"),
+    recentTxTimestamps: jsonb("recent_tx_timestamps")
+      .$type<number[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("cards_vibed_card_id_uidx").on(table.vibedCardId)],
@@ -102,11 +108,27 @@ export const guardRules = pgTable(
     categoryAllowlist: jsonb("category_allowlist").$type<string[] | null>(),
     categoryBlocklist: jsonb("category_blocklist").$type<string[] | null>(),
     autoFreeze: boolean("auto_freeze").notNull().default(true),
+    microProbeProtection: boolean("micro_probe_protection").notNull().default(true),
+    microProbeThresholdUsd: numeric("micro_probe_threshold_usd", {
+      precision: 18,
+      scale: 2,
+    })
+      .notNull()
+      .default("2.00"),
+    singleMerchantLock: text("single_merchant_lock"),
+    velocityMaxTx: integer("velocity_max_tx").notNull().default(3),
+    velocityWindowSec: integer("velocity_window_sec").notNull().default(60),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("guard_rules_card_id_uidx").on(table.cardId)],
 );
+
+export const pendingCardGuards = pgTable("pending_card_guards", {
+  paymentId: text("payment_id").primaryKey(),
+  rules: jsonb("rules").$type<GuardRules>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 export const webhookEvents = pgTable(
   "webhook_events",

@@ -27,8 +27,8 @@ describe("Auto-Freeze Spend Guard engine", () => {
       merchant: "CURSOR",
     });
     expect(decision.action).toBe("freeze");
-    expect(decision.reasons).toContain("single_charge_limit");
-    expect(decision.reasons).toContain("cumulative_cap");
+    expect(decision.reasons).toContain("PER_TX_CAP_EXCEEDED");
+    expect(decision.reasons).toContain("LIFETIME_CAP_EXCEEDED");
     expect(decision.chargeUsd).toBe(120);
   });
 
@@ -39,7 +39,7 @@ describe("Auto-Freeze Spend Guard engine", () => {
       chargeUsd: 21.01,
     });
     expect(decision.action).toBe("freeze");
-    expect(decision.reasons).toEqual(["single_charge_limit"]);
+    expect(decision.reasons).toEqual(["PER_TX_CAP_EXCEEDED"]);
   });
 
   it("freezes when cumulative spend would exceed the cap", () => {
@@ -49,7 +49,7 @@ describe("Auto-Freeze Spend Guard engine", () => {
       chargeUsd: 16,
     });
     expect(decision.action).toBe("freeze");
-    expect(decision.reasons).toEqual(["cumulative_cap"]);
+    expect(decision.reasons).toEqual(["LIFETIME_CAP_EXCEEDED"]);
     expect(decision.projectedCumulativeUsd).toBe(26);
   });
 

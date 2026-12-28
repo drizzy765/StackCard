@@ -121,7 +121,7 @@ describe("POST /api/webhooks/vibed", () => {
     expect(body.eventId).toBe("evt_runaway_route_1");
     expect(body.guard.action).toBe("freeze");
     expect(body.guard.reasons).toEqual(
-      expect.arrayContaining(["single_charge_limit", "cumulative_cap"]),
+      expect.arrayContaining(["PER_TX_CAP_EXCEEDED", "LIFETIME_CAP_EXCEEDED"]),
     );
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe("https://vibed.cards/api/v1/cards/pp_guard_1/freeze");
@@ -136,7 +136,7 @@ describe("POST /api/webhooks/vibed", () => {
     expect(card?.frozen).toBe(true);
     expect(card?.cumulativeSpendUsd).toBe(120);
     expect(store.auditLog).toHaveLength(1);
-    expect(store.auditLog[0]?.reason).toContain("single_charge_limit");
+    expect(store.auditLog[0]?.reason).toContain("PER_TX_CAP_EXCEEDED");
     expect(store.auditLog[0]?.eventId).toBe("evt_runaway_route_1");
 
     const audit = await store.listAudit({ cardId: "pp_guard_1" });
@@ -266,7 +266,7 @@ describe("POST /api/webhooks/vibed", () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.frozen).toBe(true);
-    expect(body.guard.reasons).toEqual(["daily_cap"]);
+    expect(body.guard.reasons).toEqual(["DAILY_CAP_EXCEEDED"]);
     expect(calls).toHaveLength(1);
   });
 
@@ -290,7 +290,7 @@ describe("POST /api/webhooks/vibed", () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.frozen).toBe(true);
-    expect(body.guard.reasons).toEqual(["merchant_blocked", "category_blocked"]);
+    expect(body.guard.reasons).toEqual(["MERCHANT_BLOCKED", "category_blocked"]);
     expect(calls).toHaveLength(1);
   });
 

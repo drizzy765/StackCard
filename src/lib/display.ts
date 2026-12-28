@@ -107,16 +107,26 @@ export function isPaymentTerminal(status: string): boolean {
 
 export function guardReasonLabel(reason: string): string {
   switch (reason) {
+    case "PER_TX_CAP_EXCEEDED":
     case "single_charge_limit":
       return "Per-transaction cap";
+    case "LIFETIME_CAP_EXCEEDED":
     case "cumulative_cap":
       return "Lifetime cap";
+    case "DAILY_CAP_EXCEEDED":
     case "daily_cap":
       return "Daily cap";
-    case "merchant_not_allowed":
-      return "Merchant not on allowlist";
+    case "MERCHANT_BLOCKED":
     case "merchant_blocked":
       return "Merchant blocked";
+    case "MICRO_PROBE_DETECTED":
+      return "Micro-probe / card-testing";
+    case "MERCHANT_LOCK_VIOLATION":
+      return "Single-merchant lock";
+    case "VELOCITY_BURST":
+      return "Velocity burst";
+    case "merchant_not_allowed":
+      return "Merchant not on allowlist";
     case "category_not_allowed":
       return "Category not on allowlist";
     case "category_blocked":
@@ -135,6 +145,8 @@ export function guardReasonLabel(reason: string): string {
       return "Missing virtual card id";
     case "freeze_failed":
       return "Vibed freeze failed";
+    case "card_already_frozen":
+      return "Virtual card already frozen";
     case "invalid_event":
       return "Malformed event";
     case "otp_stored":
@@ -147,9 +159,26 @@ export function guardReasonLabel(reason: string): string {
       return "Virtual card issued";
     case "virtual_card_failed":
       return "Virtual card failed";
+    case "test_ping":
+      return "Test ping";
+    case "MCP_EMERGENCY_FREEZE":
+      return "Emergency freeze";
     default:
       return reason.replace(/_/g, " ");
   }
+}
+
+/** True for the canonical uppercase trigger codes surfaced in audit tables. */
+export function isCanonicalGuardReason(reason: string): boolean {
+  return (
+    reason === "PER_TX_CAP_EXCEEDED" ||
+    reason === "LIFETIME_CAP_EXCEEDED" ||
+    reason === "DAILY_CAP_EXCEEDED" ||
+    reason === "MERCHANT_BLOCKED" ||
+    reason === "MICRO_PROBE_DETECTED" ||
+    reason === "MERCHANT_LOCK_VIOLATION" ||
+    reason === "VELOCITY_BURST"
+  );
 }
 
 export function guardDecisionLabel(decision: string): string {

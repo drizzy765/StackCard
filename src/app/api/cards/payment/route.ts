@@ -188,6 +188,15 @@ export async function GET(request: Request) {
             : "unknown",
         status: "active",
       });
+      try {
+        const pending = await store.getPendingGuardRules(payment.id);
+        if (pending) {
+          await store.setRules(payment.card_id, pending);
+          await store.deletePendingGuardRules(payment.id);
+        }
+      } catch {
+        // Pending rules are best-effort and never block payment status polling.
+      }
     }
     const response: PaymentStatusResponse = {
       ok: true,
