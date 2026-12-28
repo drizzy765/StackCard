@@ -1,31 +1,28 @@
+import type { SourceChainId } from "@/lib/api-types";
+import { isValidNonZeroAddressForVm, type AddressVm } from "@/lib/addresses";
 import { usdToBaseUnits } from "@/lib/money";
+import { parseRetryAfterSeconds } from "@/lib/retry-after";
+import { RelayApiError, RelayConfigError } from "@/lib/relay/errors";
+
+export type { SourceChainId } from "@/lib/api-types";
 
 export const SOLANA_CHAIN_ID = 792703809;
 export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const TRON_CHAIN_ID = 728126428;
 export const RELAY_API_BASE = "https://api.relay.link";
 /** Current quote endpoint as of Dec 27, 2026. POST /quote is deprecated (retire Feb 23, 2027). */
 export const RELAY_QUOTE_PATH = "/quote/v3";
 export const RELAY_QUOTE_V1_PATH = "/quote";
-
-export type SourceChainId =
-  | "tron"
-  | "base"
-  | "bsc"
-  | "polygon"
-  | "arbitrum"
-  | "ethereum"
-  | "gnosis"
-  | "hyperliquid";
+export const RELAY_REQUESTS_PATH = "/requests/v3";
 
 export type SourceChain = {
   id: SourceChainId;
   name: string;
   chainId: number;
-  vm: "tvm" | "evm" | "hypevm";
+  vm: AddressVm;
   currencySymbol: "USDT" | "USDC";
   currencyAddress: string;
   currencyDecimals: number;
-  refundToSender: string;
 };
 
 export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
@@ -37,7 +34,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDT",
     currencyAddress: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
     currencyDecimals: 6,
-    refundToSender: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
   },
   base: {
     id: "base",
@@ -47,7 +43,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDC",
     currencyAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
     currencyDecimals: 6,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
   bsc: {
     id: "bsc",
@@ -57,7 +52,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDT",
     currencyAddress: "0x55d398326f99059ff775485246999027b3197955",
     currencyDecimals: 18,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
   polygon: {
     id: "polygon",
@@ -67,7 +61,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDC",
     currencyAddress: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
     currencyDecimals: 6,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
   arbitrum: {
     id: "arbitrum",
@@ -77,7 +70,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDC",
     currencyAddress: "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
     currencyDecimals: 6,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
   ethereum: {
     id: "ethereum",
@@ -87,7 +79,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDC",
     currencyAddress: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
     currencyDecimals: 6,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
   gnosis: {
     id: "gnosis",
@@ -97,7 +88,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     currencySymbol: "USDC",
     currencyAddress: "0x2a22f9c3b484c3629090feed35f17ff8f88f76f0",
     currencyDecimals: 6,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
   hyperliquid: {
     id: "hyperliquid",
@@ -108,7 +98,6 @@ export const SOURCE_CHAINS: Record<SourceChainId, SourceChain> = {
     // Relay featured USDC (Perps), supportsBridging: true, 8 decimals.
     currencyAddress: "0x00000000000000000000000000000000",
     currencyDecimals: 8,
-    refundToSender: "0x0000000000000000000000000000000000000000",
   },
 };
 
@@ -129,11 +118,41 @@ export type BuildQuoteInput = {
   sourceChain: SourceChainId;
   recipient: string;
   payAmountUsd: number;
+  /** Explicit non-zero origin-chain refund address for deposit-address quotes. */
+  refundTo: string;
   user?: string;
 };
 
 export function isSourceChainId(value: string): value is SourceChainId {
   return value in SOURCE_CHAINS;
+}
+
+export function addressesEqual(a: string, b: string): boolean {
+  if (a.startsWith("0x") && b.startsWith("0x")) {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return a === b;
+}
+
+/** Reject tokens that are not the verified stablecoin configured for the chain. */
+export function assertVerifiedOriginToken(
+  source: SourceChain,
+  token?: string | null,
+  originCurrency?: string | null,
+): void {
+  if (token && token.trim().toUpperCase() !== source.currencySymbol) {
+    throw new Error(
+      `${source.name} quotes only support ${source.currencySymbol}, not ${token}`,
+    );
+  }
+  if (
+    originCurrency &&
+    !addressesEqual(originCurrency.trim(), source.currencyAddress)
+  ) {
+    throw new Error(
+      `Unsupported origin token address for ${source.name}; expected ${source.currencySymbol}`,
+    );
+  }
 }
 
 export function buildExactOutputDepositQuote(
@@ -150,8 +169,25 @@ export function buildExactOutputDepositQuote(
   }
 
   const source = SOURCE_CHAINS[input.sourceChain];
+  const refundTo = typeof input.refundTo === "string" ? input.refundTo.trim() : "";
+  if (!refundTo) {
+    throw new Error(`refundTo is required for ${source.name} deposit-address quotes`);
+  }
+  if (!isValidNonZeroAddressForVm(source.vm, refundTo)) {
+    throw new Error(`refundTo must be a valid non-zero ${source.name} address`);
+  }
+
+  let user = refundTo;
+  if (typeof input.user === "string" && input.user.trim().length > 0) {
+    const explicitUser = input.user.trim();
+    if (!isValidNonZeroAddressForVm(source.vm, explicitUser)) {
+      throw new Error(`user must be a valid non-zero ${source.name} address`);
+    }
+    user = explicitUser;
+  }
+
   const payload: ExactOutputDepositQuoteRequest = {
-    user: input.user ?? source.refundToSender,
+    user,
     originChainId: source.chainId,
     originCurrency: source.currencyAddress,
     destinationChainId: SOLANA_CHAIN_ID,
@@ -161,7 +197,7 @@ export function buildExactOutputDepositQuote(
     tradeType: "EXACT_OUTPUT",
     recipient: input.recipient,
     useDepositAddress: true,
-    refundTo: source.refundToSender,
+    refundTo,
   };
   validateExactOutputDepositQuote(payload);
   return payload;
@@ -192,15 +228,120 @@ export function validateExactOutputDepositQuote(
   if (typeof payload.recipient !== "string" || payload.recipient.length === 0) {
     throw new Error("Relay recipient is required");
   }
+  const source = Object.values(SOURCE_CHAINS).find(
+    (chain) => chain.chainId === payload.originChainId,
+  );
+  if (!source) {
+    throw new Error("Relay origin chain is not in the verified StackCard set");
+  }
+  if (typeof payload.refundTo !== "string" || payload.refundTo.trim().length === 0) {
+    throw new Error("Relay refundTo address is required");
+  }
+  if (!isValidNonZeroAddressForVm(source.vm, payload.refundTo)) {
+    throw new Error(`Relay refundTo must be a valid non-zero ${source.name} address`);
+  }
+  if (typeof payload.user !== "string" || payload.user.trim().length === 0) {
+    throw new Error("Relay user address is required");
+  }
+  if (!isValidNonZeroAddressForVm(source.vm, payload.user)) {
+    throw new Error(`Relay user must be a valid non-zero ${source.name} address`);
+  }
 }
+
+export type RelayAmount = {
+  usd?: string | null;
+  amount?: string | null;
+  amountFormatted?: string | null;
+};
+
+export type RelayCurrencyInfo = {
+  chainId?: number;
+  address?: string;
+  symbol?: string;
+  name?: string;
+  decimals?: number;
+  [key: string]: unknown;
+};
+
+export type RelayCurrencyAmount = {
+  currency?: RelayCurrencyInfo;
+  amount?: string;
+  amountFormatted?: string;
+  amountUsd?: string | null;
+  minimumAmount?: string;
+  [key: string]: unknown;
+};
 
 export type RelayQuoteResponse = {
   requestId?: string;
+  warnings?: Array<{ code?: string; message?: string }>;
   steps?: Array<{
     id?: string;
-    depositAddress?: { address?: string; type?: string };
+    action?: string;
+    description?: string;
+    kind?: string;
+    status?: string;
+    depositAddress?: {
+      address?: string;
+      type?: string;
+      depositor?: string | null;
+      depositTxHash?: string | null;
+    } | null;
     data?: { to?: string };
+    [key: string]: unknown;
   }>;
+  fees?: Record<string, RelayAmount | RelayCurrencyInfo | undefined>;
+  originGas?: RelayAmount;
+  details?: {
+    operation?: string;
+    sender?: string;
+    recipient?: string;
+    currencyIn?: RelayCurrencyAmount;
+    currencyOut?: RelayCurrencyAmount;
+    totalImpact?: { usd?: string; percent?: string } | null;
+    swapImpact?: { usd?: string; percent?: string } | null;
+    rate?: string;
+    timeEstimate?: number;
+    [key: string]: unknown;
+  };
+};
+
+export type RelayRequestTx = {
+  txHash?: string;
+  chainId?: number;
+  status?: string;
+  timestamp?: number;
+  [key: string]: unknown;
+};
+
+export type RelayRequest = {
+  id: string;
+  status: string;
+  user?: string;
+  recipient?: string;
+  sender?: string | null;
+  refundTo?: string | null;
+  supersededByRequestId?: string | null;
+  depositAddress?: {
+    address?: string;
+    type?: string;
+    depositor?: string | null;
+    depositTxHash?: string | null;
+  } | null;
+  data?: {
+    inTxs?: RelayRequestTx[];
+    outTxs?: RelayRequestTx[];
+    failReason?: string;
+    [key: string]: unknown;
+  };
+  createdAt?: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+};
+
+export type RelayRequestsResponse = {
+  requests?: RelayRequest[];
+  continuation?: string;
 };
 
 export function extractDepositAddress(quote: RelayQuoteResponse): string | null {
@@ -215,34 +356,131 @@ export function extractDepositAddress(quote: RelayQuoteResponse): string | null 
   return null;
 }
 
+export function extractDepositAddressType(quote: RelayQuoteResponse): string | null {
+  for (const step of quote.steps ?? []) {
+    if (step.depositAddress?.address) {
+      return step.depositAddress.type ?? null;
+    }
+  }
+  return null;
+}
+
 export class RelayClient {
   private readonly apiKey: string | undefined;
   private readonly quotePath: string;
+  private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(options?: { apiKey?: string; quotePath?: string; fetchImpl?: typeof fetch }) {
-    this.apiKey = options?.apiKey ?? process.env.RELAY_API_KEY;
+  constructor(options?: {
+    apiKey?: string;
+    quotePath?: string;
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+  }) {
+    this.apiKey = (options?.apiKey ?? process.env.RELAY_API_KEY)?.trim();
     this.quotePath = options?.quotePath ?? process.env.RELAY_QUOTE_PATH ?? RELAY_QUOTE_PATH;
+    this.baseUrl = (options?.baseUrl ?? RELAY_API_BASE).replace(/\/$/, "");
     this.fetchImpl = options?.fetchImpl ?? fetch;
   }
 
-  async quoteExactOutputDeposit(input: BuildQuoteInput): Promise<RelayQuoteResponse> {
-    const payload = buildExactOutputDepositQuote(input);
+  private requireApiKey(): string {
+    if (!this.apiKey || this.apiKey.includes("replace_me")) {
+      throw new RelayConfigError("RELAY_API_KEY is not configured");
+    }
+    return this.apiKey;
+  }
+
+  private async requestJson<T>(
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
+    const apiKey = this.requireApiKey();
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+      Accept: "application/json",
+      "x-api-key": apiKey,
     };
-    if (this.apiKey) {
-      headers["x-api-key"] = this.apiKey;
+    if (method === "POST") {
+      headers["Content-Type"] = "application/json";
     }
-    const response = await this.fetchImpl(`${RELAY_API_BASE}${this.quotePath}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    const json = (await response.json()) as RelayQuoteResponse & { message?: string };
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: method === "POST" ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new RelayApiError({
+        status: 0,
+        code: "network_error",
+        message: "Relay API is unreachable",
+      });
+    }
+
+    const text = await response.text();
+    let json: unknown = {};
+    if (text) {
+      try {
+        json = JSON.parse(text) as unknown;
+      } catch {
+        if (response.ok) {
+          throw new RelayApiError({
+            status: response.status,
+            code: "invalid_response",
+            message: "Relay returned a malformed JSON response",
+          });
+        }
+      }
+    }
+
     if (!response.ok) {
-      throw new Error(json.message ?? `Relay quote failed with ${response.status}`);
+      const record =
+        json && typeof json === "object" && !Array.isArray(json)
+          ? (json as Record<string, unknown>)
+          : {};
+      const upstreamMessage =
+        typeof record.message === "string" ? record.message : undefined;
+      const errorCode =
+        typeof record.errorCode === "string" ? record.errorCode : `http_${response.status}`;
+      const requestId =
+        typeof record.requestId === "string"
+          ? record.requestId
+          : response.headers.get("x-request-id") ?? undefined;
+      throw new RelayApiError({
+        status: response.status,
+        code: errorCode,
+        message: upstreamMessage ?? `Relay request failed with ${response.status}`,
+        upstreamMessage,
+        retryAfterSeconds: parseRetryAfterSeconds(response.headers.get("retry-after")),
+        requestId,
+      });
     }
-    return json;
+
+    return json as T;
+  }
+
+  async quoteExactOutputDeposit(input: BuildQuoteInput): Promise<RelayQuoteResponse> {
+    // Every deposit-address quote requires a valid non-zero origin-chain refund
+    // address. buildExactOutputDepositQuote enforces this for all chains.
+    const payload = buildExactOutputDepositQuote(input);
+    return this.requestJson<RelayQuoteResponse>("POST", this.quotePath, payload);
+  }
+
+  async getRequestsByDepositAddress(depositAddress: string): Promise<RelayRequest[]> {
+    const address = depositAddress.trim();
+    if (!address) {
+      throw new Error("depositAddress is required");
+    }
+    const query = new URLSearchParams({
+      depositAddress: address,
+      includePendingRequests: "true",
+    });
+    const json = await this.requestJson<RelayRequestsResponse>(
+      "GET",
+      `${RELAY_REQUESTS_PATH}?${query.toString()}`,
+    );
+    return Array.isArray(json.requests) ? json.requests : [];
   }
 }

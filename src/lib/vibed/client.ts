@@ -1,8 +1,16 @@
+import {
+  VibedApiError,
+  VibedConfigError,
+  parseRetryAfterSeconds,
+  parseVibedErrorBody,
+} from "@/lib/vibed/errors";
+
 export type VibedMode = "sandbox" | "live";
 
 export type VibedEnv = {
   VIBED_TEST_API_KEY?: string;
   VIBED_LIVE_API_KEY?: string;
+  VIBED_API_KEY?: string;
   [key: string]: string | undefined;
 };
 
@@ -23,7 +31,7 @@ export type VibedPayment = {
   id: string;
   object?: string;
   status: string;
-  purpose?: string;
+  purpose?: string | null;
   card_type?: VibedCardType | null;
   card_id?: string | null;
   amount_usd: number;
@@ -37,6 +45,49 @@ export type VibedPayment = {
   solana_pay_url?: string;
   expires_at?: string;
   livemode?: boolean;
+  received_usdc?: number;
+  error?: string | null;
+};
+
+export type VibedCard = {
+  id: string;
+  status: string;
+  type?: VibedCardType | string;
+  last4?: string | null;
+  expiry?: string | null;
+  balance_usd?: number | null;
+  balance_as_of?: string | null;
+  frozen?: boolean;
+  wallet_method?: "link" | "none" | string;
+  client_ref?: string | null;
+  activation_pending?: boolean;
+  first_topup_min_usd?: number | null;
+  name?: string | null;
+  email?: string | null;
+  created_at?: string;
+  livemode?: boolean;
+  [key: string]: unknown;
+};
+
+export type VibedCardList = {
+  data?: VibedCard[];
+};
+
+export type VibedWalletCode = {
+  id: string;
+  status: "link" | "manual" | string;
+  wallet_link?: string;
+};
+
+export type VibedCode = {
+  code: string;
+  kind: string;
+  received_at: string;
+};
+
+export type VibedCodesResult = {
+  codes: VibedCode[];
+  wallet_code_status?: string;
 };
 
 export type VibedClientOptions = {
@@ -46,7 +97,7 @@ export type VibedClientOptions = {
   fetchImpl?: typeof fetch;
 };
 
-const DEFAULT_BASE_URL = "https://vibed.cards/api/v1";
+export const VIBED_API_BASE_URL = "https://vibed.cards/api/v1";
 
 export function resolveVibedModeFromPath(pathname: string): VibedMode {
   const path = pathname.split("?")[0] ?? pathname;
@@ -57,12 +108,26 @@ export function resolveVibedModeFromPath(pathname: string): VibedMode {
 }
 
 export function selectVibedApiKey(mode: VibedMode, env: VibedEnv = process.env): string {
-  const key = mode === "sandbox" ? env.VIBED_TEST_API_KEY : env.VIBED_LIVE_API_KEY;
+  const primary =
+    mode === "sandbox"
+      ? env.VIBED_TEST_API_KEY?.trim()
+      : env.VIBED_LIVE_API_KEY?.trim();
+  const fallback = env.VIBED_API_KEY?.trim();
+  const usablePrimary = primary && !primary.includes("replace_me") ? primary : undefined;
+  const usableFallback = fallback && !fallback.includes("replace_me") ? fallback : undefined;
+  const key = usablePrimary || usableFallback || primary || fallback;
   if (!key) {
-    throw new Error(
+    throw new VibedConfigError(
       mode === "sandbox"
         ? "VIBED_TEST_API_KEY is required for sandbox routes"
-        : "VIBED_LIVE_API_KEY is required for live routes",
+        : "VIBED_LIVE_API_KEY (or VIBED_API_KEY) is required for live routes",
+    );
+  }
+  if (key.includes("replace_me")) {
+    throw new VibedConfigError(
+      mode === "sandbox"
+        ? "VIBED_TEST_API_KEY is still a placeholder"
+        : "VIBED_LIVE_API_KEY is still a placeholder",
     );
   }
   assertKeyMatchesMode(key, mode);
@@ -71,10 +136,10 @@ export function selectVibedApiKey(mode: VibedMode, env: VibedEnv = process.env):
 
 export function assertKeyMatchesMode(apiKey: string, mode: VibedMode): void {
   if (mode === "sandbox" && !apiKey.startsWith("vbd_test_")) {
-    throw new Error("Sandbox mode requires a vbd_test_ API key");
+    throw new VibedConfigError("Sandbox mode requires a vbd_test_ API key");
   }
   if (mode === "live" && !apiKey.startsWith("vbd_live_")) {
-    throw new Error("Live mode requires a vbd_live_ API key");
+    throw new VibedConfigError("Live mode requires a vbd_live_ API key");
   }
 }
 
@@ -83,6 +148,25 @@ export function createVibedClient(mode: VibedMode, env: VibedEnv = process.env):
     mode,
     apiKey: selectVibedApiKey(mode, env),
   });
+}
+
+function defaultErrorMessage(method: string, path: string, status: number): string {
+  if (status === 401) {
+    return "Vibed rejected the server API key";
+  }
+  if (status === 402) {
+    return "Vibed API balance is too low";
+  }
+  if (status === 409) {
+    return "Vibed virtual card is not ready for this operation";
+  }
+  if (status === 503) {
+    return "Vibed is briefly unavailable";
+  }
+  if (status === 502) {
+    return "Vibed upstream request failed";
+  }
+  return `Vibed ${method} ${path} failed with ${status}`;
 }
 
 export class VibedClient {
@@ -95,7 +179,7 @@ export class VibedClient {
     assertKeyMatchesMode(options.apiKey, options.mode);
     this.mode = options.mode;
     this.apiKey = options.apiKey;
-    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
+    this.baseUrl = (options.baseUrl ?? VIBED_API_BASE_URL).replace(/\/$/, "");
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -114,6 +198,24 @@ export class VibedClient {
     return this.post<VibedPayment>("/payments", input, idempotencyKey);
   }
 
+  getPayment(paymentId: string): Promise<VibedPayment> {
+    return this.get<VibedPayment>(`/payments/${encodeURIComponent(paymentId)}`);
+  }
+
+  listPayments(limit?: number): Promise<{ data?: VibedPayment[] }> {
+    const query = limit ? `?limit=${encodeURIComponent(String(limit))}` : "";
+    return this.get(`/payments${query}`);
+  }
+
+  getCard(cardId: string): Promise<VibedCard> {
+    return this.get<VibedCard>(`/cards/${encodeURIComponent(cardId)}`);
+  }
+
+  listCards(clientRef?: string): Promise<VibedCardList> {
+    const query = clientRef ? `?client_ref=${encodeURIComponent(clientRef)}` : "";
+    return this.get<VibedCardList>(`/cards${query}`);
+  }
+
   freezeCard(cardId: string, idempotencyKey: string): Promise<{ id: string; status: string }> {
     return this.post(`/cards/${encodeURIComponent(cardId)}/freeze`, {}, idempotencyKey);
   }
@@ -122,7 +224,18 @@ export class VibedClient {
     return this.post(`/cards/${encodeURIComponent(cardId)}/unfreeze`, {}, idempotencyKey);
   }
 
-  getCodes(cardId: string): Promise<{ codes: Array<{ code: string; kind: string; received_at: string }> }> {
+  createWalletCode(
+    cardId: string,
+    idempotencyKey: string,
+  ): Promise<VibedWalletCode> {
+    return this.post(
+      `/cards/${encodeURIComponent(cardId)}/wallet-code`,
+      {},
+      idempotencyKey,
+    );
+  }
+
+  getCodes(cardId: string): Promise<VibedCodesResult> {
     return this.get(`/cards/${encodeURIComponent(cardId)}/codes`);
   }
 
@@ -156,17 +269,53 @@ export class VibedClient {
       headers["Idempotency-Key"] = idempotencyKey ?? "";
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
-    });
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+      });
+    } catch {
+      throw new VibedApiError({
+        status: 0,
+        code: "network_error",
+        message: "Vibed API is unreachable",
+      });
+    }
 
     const text = await response.text();
-    const json = text ? (JSON.parse(text) as T) : ({} as T);
-    if (!response.ok) {
-      throw new Error(`Vibed ${method} ${path} failed with ${response.status}`);
+    let json: unknown = {};
+    if (text) {
+      try {
+        json = JSON.parse(text) as unknown;
+      } catch {
+        if (response.ok) {
+          throw new VibedApiError({
+            status: response.status,
+            code: "invalid_response",
+            message: "Vibed returned a malformed JSON response",
+          });
+        }
+      }
     }
-    return json;
+
+    if (!response.ok) {
+      const parsed = parseVibedErrorBody(json);
+      const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get("retry-after"));
+      const requestId =
+        parsed.requestId ?? response.headers.get("x-request-id") ?? undefined;
+      throw new VibedApiError({
+        status: response.status,
+        code: parsed.code ?? `http_${response.status}`,
+        message: parsed.message ?? defaultErrorMessage(method, path, response.status),
+        upstreamMessage: parsed.message,
+        retryAfterSeconds,
+        requestId,
+        details: parsed.details,
+      });
+    }
+
+    return json as T;
   }
 }
