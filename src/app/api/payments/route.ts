@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
+import { isValidNonZeroAddressForVm } from "@/lib/addresses";
 import { createVibedClient, resolveVibedModeFromPath } from "@/lib/vibed/client";
-import { buildExactOutputDepositQuote, isSourceChainId } from "@/lib/relay/client";
+import {
+  SOURCE_CHAINS,
+  buildExactOutputDepositQuote,
+  isSourceChainId,
+} from "@/lib/relay/client";
 
 export const runtime = "nodejs";
 
@@ -10,6 +15,7 @@ type PaymentBody = {
   source_chain?: string;
   client_ref?: string;
   phone?: string;
+  refundTo?: string;
 };
 
 export async function POST(request: Request) {
@@ -32,6 +38,25 @@ export async function POST(request: Request) {
   const sourceChain = body.source_chain ?? "solana";
   if (sourceChain !== "solana" && !isSourceChainId(sourceChain)) {
     return NextResponse.json({ error: "unsupported source chain" }, { status: 400 });
+  }
+
+  let refundTo: string | undefined;
+  if (sourceChain !== "solana" && isSourceChainId(sourceChain)) {
+    const source = SOURCE_CHAINS[sourceChain];
+    const candidate = typeof body.refundTo === "string" ? body.refundTo.trim() : "";
+    if (!candidate) {
+      return NextResponse.json(
+        { error: `refundTo is required for ${source.name} deposit-address quotes` },
+        { status: 400 },
+      );
+    }
+    if (!isValidNonZeroAddressForVm(source.vm, candidate)) {
+      return NextResponse.json(
+        { error: `refundTo must be a valid non-zero ${source.name} address` },
+        { status: 400 },
+      );
+    }
+    refundTo = candidate;
   }
 
   try {
@@ -61,6 +86,7 @@ export async function POST(request: Request) {
       sourceChain,
       recipient: payment.pay_address,
       payAmountUsd: payment.pay_amount,
+      refundTo: refundTo as string,
     });
 
     return NextResponse.json({
