@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/run-tests.mjs",
     "benchmark": "tsx scripts/benchmark.ts",
     "mcp": "tsx src/mcp/server.ts",
     "db:generate": "drizzle-kit generate",

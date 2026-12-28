@@ -7,9 +7,38 @@ import { Alert, Spinner } from "@/components/ui";
 
 type DemoResult = {
   frozen?: boolean;
+  charge_usd?: number;
+  limits?: { perChargeCapUsd?: number; lifetimeCapUsd?: number };
   decision?: { action: string; reasons: string[]; chargeUsd?: number; projectedCumulativeUsd?: number };
   note?: string;
 };
+
+function formatWholeUsd(value: number): string {
+  return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+}
+
+export function sandboxVerdict(result: DemoResult): string | null {
+  if (!result.frozen || !result.decision) return null;
+  const reasons = result.decision.reasons ?? [];
+  const charge = formatWholeUsd(result.charge_usd ?? result.decision.chargeUsd ?? 0);
+  const parts: string[] = [];
+  if (
+    reasons.includes("PER_TX_CAP_EXCEEDED") &&
+    typeof result.limits?.perChargeCapUsd === "number"
+  ) {
+    parts.push(`your ${formatWholeUsd(result.limits.perChargeCapUsd)} per-charge cap`);
+  }
+  if (
+    reasons.includes("LIFETIME_CAP_EXCEEDED") &&
+    typeof result.limits?.lifetimeCapUsd === "number"
+  ) {
+    parts.push(`your ${formatWholeUsd(result.limits.lifetimeCapUsd)} lifetime cap`);
+  }
+  if (parts.length === 0) {
+    return `${charge} charge tripped Spend Guard, so the virtual card was frozen.`;
+  }
+  return `${charge} charge is above ${parts.join(" and ")}, so the virtual card was frozen.`;
+}
 
 export default function SandboxPage() {
   const [result, setResult] = useState<DemoResult | null>(null);
@@ -92,7 +121,11 @@ export default function SandboxPage() {
                   {result.decision?.reasons?.join(" · ") || "no reasons"}
                 </span>
               </div>
+              {sandboxVerdict(result) ? (
+                <p className="sandbox-verdict">{sandboxVerdict(result)}</p>
+              ) : null}
               <pre className="code-block">{JSON.stringify(result, null, 2)}</pre>
+              {result.note ? <p className="field-hint">{result.note}</p> : null}
             </div>
           ) : null}
         </section>

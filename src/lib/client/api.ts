@@ -14,6 +14,7 @@ import type {
   PricingResponse,
   QuoteResponse,
   SourceChainId,
+  StatsResponse,
   WalletCodeResponse,
   WebhookAuditResponse,
 } from "@/lib/api-types";
@@ -97,6 +98,10 @@ export function isClientApiError(error: unknown, code?: string): error is Client
 export const stackcardApi = {
   getPricing(): Promise<PricingResponse> {
     return apiFetch<PricingResponse>("/api/pricing");
+  },
+
+  getStats(): Promise<StatsResponse> {
+    return apiFetch<StatsResponse>("/api/stats");
   },
 
   getQuote(input: {

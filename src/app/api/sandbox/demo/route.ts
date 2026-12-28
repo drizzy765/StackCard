@@ -1,27 +1,32 @@
 import { NextResponse } from "next/server";
 import { evaluateSpendGuard } from "@/lib/guard/engine";
+import { DEFAULT_GUARD_RULES } from "@/lib/guard/rules";
 import { getRuntimeWebhookStore } from "@/lib/webhooks/store";
 
 export const runtime = "nodejs";
 
 /**
- * Local 30-second sandbox demo helper. Uses in-memory state only.
- * Live Vibed simulation (`POST /sandbox/cards/{id}/transactions`) is wired on Day 4
- * once a vbd_test_ key is present. This route never touches vbd_live_.
+ * Local sandbox demo helper. Uses in-memory state only and never touches
+ * live credentials or moves funds.
  */
 export async function POST() {
   const store = getRuntimeWebhookStore();
   const cardId = "pp_test_sandbox_demo";
+  const rules = {
+    cumulativeCapUsd: DEFAULT_GUARD_RULES.cumulativeCapUsd,
+    singleChargeLimitUsd: DEFAULT_GUARD_RULES.singleChargeLimitUsd,
+  };
+  const priorCumulativeSpendUsd = 100;
   await store.seedCard({
     cardId,
-    cumulativeSpendUsd: 0,
+    cumulativeSpendUsd: priorCumulativeSpendUsd,
     frozen: false,
-    rules: { cumulativeCapUsd: 25, singleChargeLimitUsd: 21 },
+    rules,
   });
 
   const decision = evaluateSpendGuard({
-    rules: { cumulativeCapUsd: 25, singleChargeLimitUsd: 21 },
-    priorCumulativeSpendUsd: 0,
+    rules,
+    priorCumulativeSpendUsd,
     chargeUsd: 120,
     merchant: "CURSOR",
   });
@@ -43,8 +48,12 @@ export async function POST() {
     livemode: false,
     demo: "runaway_cursor_gpu_overage",
     charge_usd: 120,
+    limits: {
+      perChargeCapUsd: rules.singleChargeLimitUsd,
+      lifetimeCapUsd: rules.cumulativeCapUsd,
+    },
     decision,
     frozen: decision.action === "freeze",
-    note: "Simulated locally with $0. Connect vbd_test_ on Day 4 to fire POST /sandbox/cards/{id}/transactions.",
+    note: "Sandbox run · simulated locally · no live keys · no funds moved.",
   });
 }

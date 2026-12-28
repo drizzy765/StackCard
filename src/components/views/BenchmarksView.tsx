@@ -348,6 +348,17 @@ export function BenchmarksView() {
 
         <p className="field-hint">{partB.methodology}</p>
       </section>
+
+      <footer className="benchmark-footer">
+        <a
+          href="https://github.com/drizzy765/StackCard"
+          className="text-link"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Source on GitHub · drizzy765/StackCard
+        </a>
+      </footer>
     </div>
   );
 }
