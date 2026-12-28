@@ -3,7 +3,9 @@ import type {
   BridgeStatusResponse,
   CardActionResponse,
   CardResponse,
+  CardRevealResponse,
   CardsListResponse,
+  CardTransactionsResponse,
   CodesResponse,
   CreatePaymentResponse,
   GuardRulesPayload,
@@ -153,6 +155,22 @@ export const stackcardApi = {
 
   getCard(apiBase: string, cardId: string): Promise<CardResponse> {
     return apiFetch<CardResponse>(`${apiBase}/cards/${encodeURIComponent(cardId)}`);
+  },
+
+  revealCard(apiBase: string, cardId: string): Promise<CardRevealResponse> {
+    return apiFetch<CardRevealResponse>(
+      `${apiBase}/cards/${encodeURIComponent(cardId)}/reveal`,
+      { method: "POST" },
+    );
+  },
+
+  getCardTransactions(
+    apiBase: string,
+    cardId: string,
+  ): Promise<CardTransactionsResponse> {
+    return apiFetch<CardTransactionsResponse>(
+      `${apiBase}/cards/${encodeURIComponent(cardId)}/transactions`,
+    );
   },
 
   listCards(apiBase: string, clientRef?: string): Promise<CardsListResponse> {

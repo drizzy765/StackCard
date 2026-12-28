@@ -242,6 +242,35 @@ export type CardActionResponse = {
   frozen: boolean;
 };
 
+export type CardRevealResponse = {
+  ok: true;
+  mode: VibedMode;
+  id: string;
+  last4: string | null;
+  expiry: string | null;
+  number: string | null;
+  cvv: string | null;
+  billing_address: string | null;
+  details_url: string | null;
+};
+
+export type VirtualCardTransaction = {
+  id: string;
+  description: string;
+  amountUsd: number;
+  status: string;
+  declineReason: string | null;
+  date: string | null;
+};
+
+export type CardTransactionsResponse = {
+  ok: true;
+  mode: VibedMode;
+  transactions: VirtualCardTransaction[];
+  stale: boolean;
+  asOf: string | null;
+};
+
 export type WalletCodeResponse = {
   ok: true;
   mode: VibedMode;
