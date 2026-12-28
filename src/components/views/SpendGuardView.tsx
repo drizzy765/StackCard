@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import type {
   GuardRulesPayload,
   GuardStateResponse,
@@ -10,17 +10,15 @@ import type {
 } from "@/lib/api-types";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
 import {
-  formatList,
   formatTime,
   formatUsd,
   guardDecisionLabel,
   guardReasonLabel,
-  parseListInput,
   relativeTime,
   shorten,
 } from "@/lib/display";
 import { Alert, Pill, Spinner, type PillTone } from "@/components/ui";
-import { IconRefresh, IconShield } from "@/components/icons";
+import { IconClose, IconPlus, IconRefresh, IconShield } from "@/components/icons";
 import { useSession } from "@/components/session";
 
 function decisionTone(decision: WebhookAuditEntry["decision"]): PillTone {
@@ -46,6 +44,103 @@ function formatLatency(ms: number): string {
   return `${ms.toFixed(2)} ms`;
 }
 
+function ChipListEditor({
+  id,
+  label,
+  hint,
+  chips,
+  onChange,
+  placeholder,
+  tone,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  chips: string[];
+  onChange: (next: string[]) => void;
+  placeholder: string;
+  tone: "allow" | "block";
+}) {
+  const [draft, setDraft] = useState("");
+
+  function addDraft(raw: string) {
+    const pieces = raw
+      .split(/[\n,]/)
+      .map((piece) => piece.trim())
+      .filter(Boolean);
+    if (pieces.length === 0) {
+      setDraft("");
+      return;
+    }
+    const next = [...chips];
+    for (const piece of pieces) {
+      if (!next.some((existing) => existing.toUpperCase() === piece.toUpperCase())) {
+        next.push(piece);
+      }
+    }
+    onChange(next);
+    setDraft("");
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter" || event.key === ",") {
+      event.preventDefault();
+      addDraft(draft);
+    } else if (event.key === "Backspace" && draft.length === 0 && chips.length > 0) {
+      onChange(chips.slice(0, -1));
+    }
+  }
+
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        <span>{label}</span>
+        <span className="field-hint-inline">{hint}</span>
+      </label>
+      <div className={`chip-editor chip-editor-${tone}`}>
+        {chips.length > 0 ? (
+          <div className="chip-editor-chips">
+            {chips.map((chip) => (
+              <span className={`rule-chip rule-chip-${tone}`} key={chip}>
+                {chip}
+                <button
+                  type="button"
+                  aria-label={`Remove ${chip}`}
+                  onClick={() => onChange(chips.filter((item) => item !== chip))}
+                >
+                  <IconClose width={11} height={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div className="chip-editor-input">
+          <input
+            id={id}
+            className="input"
+            autoComplete="off"
+            value={draft}
+            placeholder={placeholder}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={handleKeyDown}
+            onBlur={() => {
+              if (draft.trim()) addDraft(draft);
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={() => addDraft(draft)}
+          >
+            <IconPlus width={13} height={13} />
+            Add
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SpendGuardView() {
   const { ready, apiBase, activeCardId, setActiveCardId } = useSession();
 
@@ -57,10 +152,10 @@ export function SpendGuardView() {
   const [perTransactionCap, setPerTransactionCap] = useState("25");
   const [dailyCap, setDailyCap] = useState("50");
   const [lifetimeCap, setLifetimeCap] = useState("200");
-  const [merchantAllowlist, setMerchantAllowlist] = useState("");
-  const [merchantBlocklist, setMerchantBlocklist] = useState("");
-  const [categoryAllowlist, setCategoryAllowlist] = useState("");
-  const [categoryBlocklist, setCategoryBlocklist] = useState("");
+  const [merchantAllowlist, setMerchantAllowlist] = useState<string[]>([]);
+  const [merchantBlocklist, setMerchantBlocklist] = useState<string[]>([]);
+  const [categoryAllowlist, setCategoryAllowlist] = useState<string[]>([]);
+  const [categoryBlocklist, setCategoryBlocklist] = useState<string[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -71,9 +166,7 @@ export function SpendGuardView() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (activeCardId) {
-      setCardIdInput(activeCardId);
-    }
+    if (activeCardId) setCardIdInput(activeCardId);
   }, [activeCardId]);
 
   const applyGuardState = useCallback((state: GuardStateResponse) => {
@@ -81,10 +174,10 @@ export function SpendGuardView() {
     setPerTransactionCap(String(state.rules.singleChargeLimitUsd));
     setDailyCap(state.rules.dailyCapUsd === null ? "" : String(state.rules.dailyCapUsd));
     setLifetimeCap(String(state.rules.cumulativeCapUsd));
-    setMerchantAllowlist(formatList(state.rules.merchantAllowlist));
-    setMerchantBlocklist(formatList(state.rules.merchantBlocklist));
-    setCategoryAllowlist(formatList(state.rules.categoryAllowlist));
-    setCategoryBlocklist(formatList(state.rules.categoryBlocklist));
+    setMerchantAllowlist([...state.rules.merchantAllowlist]);
+    setMerchantBlocklist([...state.rules.merchantBlocklist]);
+    setCategoryAllowlist([...state.rules.categoryAllowlist]);
+    setCategoryBlocklist([...state.rules.categoryBlocklist]);
   }, []);
 
   const loadGuard = useCallback(
@@ -180,10 +273,10 @@ export function SpendGuardView() {
       singleChargeLimitUsd: perTx,
       dailyCapUsd: daily,
       cumulativeCapUsd: lifetime,
-      merchantAllowlist: parseListInput(merchantAllowlist),
-      merchantBlocklist: parseListInput(merchantBlocklist),
-      categoryAllowlist: parseListInput(categoryAllowlist),
-      categoryBlocklist: parseListInput(categoryBlocklist),
+      merchantAllowlist,
+      merchantBlocklist,
+      categoryAllowlist,
+      categoryBlocklist,
     };
 
     setSaving(true);
@@ -204,18 +297,20 @@ export function SpendGuardView() {
   const summary = audit?.summary;
 
   return (
-    <div className="page">
+    <div className="guard-page">
       <header className="page-head">
         <span className="eyebrow">Spend Guard</span>
-        <h1 className="page-title">Auto-freeze runaway spend</h1>
+        <h1 className="page-title">
+          Runaway spend stops <span className="gold-accent">at the virtual card.</span>
+        </h1>
         <p className="page-lead">
           Set per-transaction, daily, and lifetime caps plus merchant and category rules. Every
-          signed Vibed webhook is verified before the Spend Guard runs, and a tripped rule
-          freezes the virtual card automatically.
+          signed Vibed webhook is verified with HMAC-SHA256 before the virtual card can be
+          frozen automatically.
         </p>
       </header>
 
-      <section className="panel panel-pad lookup-panel stack-sm">
+      <section className="surface-panel selector-bar">
         <form className="lookup-form" onSubmit={handleCardLookup}>
           <div className="field lookup-field">
             <label className="field-label" htmlFor="guard-card-id">
@@ -236,17 +331,17 @@ export function SpendGuardView() {
           </div>
           <button
             type="submit"
-            className="btn btn-primary"
+            className="btn btn-outline"
             disabled={!ready || !cardIdInput.trim() || guardLoading}
           >
-            {guardLoading ? <Spinner /> : <IconShield width={16} height={16} />}
+            {guardLoading ? <Spinner /> : <IconShield width={15} height={15} />}
             Load Spend Guard
           </button>
         </form>
         {!activeCardId ? (
           <p className="field-hint">
             No virtual card selected yet. You can still follow the live audit log below, or{" "}
-            <Link href="/" className="footer-link">
+            <Link href="/fund" className="text-link">
               issue a virtual card first
             </Link>
             .
@@ -255,226 +350,245 @@ export function SpendGuardView() {
       </section>
 
       {activeCardId ? (
-        <section className="panel panel-pad stack">
-          <div className="panel-head">
-            <div>
-              <h2 className="panel-title">Spend Guard rules</h2>
-              <p className="panel-sub">
-                Virtual card <span className="mono">{shorten(activeCardId, 10, 6)}</span>
-                {guardState?.persisted ? " · rules saved" : " · suggested defaults"}
-              </p>
-            </div>
-            <div className="button-row">
-              {guardState ? (
-                <Pill tone={guardState.spend.frozen ? "danger" : "accent"} dot>
-                  {guardState.spend.frozen ? "Virtual card frozen" : "Virtual card active"}
-                </Pill>
-              ) : null}
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                onClick={() => void loadGuard(activeCardId)}
-                disabled={guardLoading}
-              >
-                <IconRefresh width={14} height={14} />
-                Reload
-              </button>
-            </div>
-          </div>
-
-          {guardError ? (
-            <Alert tone="danger" title="Couldn’t load Spend Guard rules">
-              {guardError}
-            </Alert>
-          ) : null}
-
-          {guardState ? (
-            <div className="stat-grid">
-              <div className="stat">
-                <span className="stat-label">Lifetime spend</span>
-                <span className="stat-value">
-                  {formatUsd(guardState.spend.cumulativeSpendUsd)}
-                </span>
+        <div className="guard-grid">
+          <section className="surface-panel guard-rules-panel">
+            <div className="panel-head">
+              <div>
+                <h2 className="panel-title">Spend Guard Rules</h2>
+                <p className="panel-sub">
+                  Virtual card <span className="mono">{shorten(activeCardId, 10, 6)}</span>
+                  {guardState?.persisted ? " · rules saved" : " · suggested defaults"}
+                </p>
               </div>
-              <div className="stat">
-                <span className="stat-label">Daily spend</span>
-                <span className="stat-value">
-                  {formatUsd(guardState.spend.dailySpendUsd)}
-                </span>
-              </div>
-              <div className="stat">
-                <span className="stat-label">Daily window</span>
-                <span className="stat-value mono">{guardState.spend.dailySpendDate}</span>
-              </div>
-              <div className="stat">
-                <span className="stat-label">Freeze state</span>
-                <span className="stat-value">
-                  {guardState.spend.frozen ? "Frozen" : "Active"}
-                </span>
-              </div>
-            </div>
-          ) : guardLoading ? (
-            <div className="quote-loading">
-              <Spinner />
-              <div>Loading Spend Guard rules…</div>
-            </div>
-          ) : null}
-
-          <form className="stack" onSubmit={handleSave} noValidate>
-            <div className="guard-caps">
-              <div className="field">
-                <label className="field-label" htmlFor="per-tx-cap">
-                  <span>Per-transaction cap</span>
-                  <span className="field-hint-inline">Single charge</span>
-                </label>
-                <div className="input-prefixed">
-                  <span aria-hidden="true">$</span>
-                  <input
-                    id="per-tx-cap"
-                    className="input input-money"
-                    inputMode="decimal"
-                    value={perTransactionCap}
-                    onChange={(event) =>
-                      setPerTransactionCap(event.target.value.replace(/[^\d.]/g, ""))
-                    }
-                    placeholder="25"
-                  />
-                </div>
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="daily-cap">
-                  <span>Daily cap</span>
-                  <span className="field-hint-inline">Blank disables</span>
-                </label>
-                <div className="input-prefixed">
-                  <span aria-hidden="true">$</span>
-                  <input
-                    id="daily-cap"
-                    className="input input-money"
-                    inputMode="decimal"
-                    value={dailyCap}
-                    onChange={(event) =>
-                      setDailyCap(event.target.value.replace(/[^\d.]/g, ""))
-                    }
-                    placeholder="50"
-                  />
-                </div>
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="lifetime-cap">
-                  <span>Lifetime cap</span>
-                  <span className="field-hint-inline">Total virtual card spend</span>
-                </label>
-                <div className="input-prefixed">
-                  <span aria-hidden="true">$</span>
-                  <input
-                    id="lifetime-cap"
-                    className="input input-money"
-                    inputMode="decimal"
-                    value={lifetimeCap}
-                    onChange={(event) =>
-                      setLifetimeCap(event.target.value.replace(/[^\d.]/g, ""))
-                    }
-                    placeholder="200"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="guard-lists">
-              <div className="field">
-                <label className="field-label" htmlFor="merchant-allow">
-                  <span>Merchant allowlist</span>
-                  <span className="field-hint-inline">Only these merchants pass</span>
-                </label>
-                <textarea
-                  id="merchant-allow"
-                  className="textarea"
-                  rows={2}
-                  placeholder="OpenAI, Anthropic, Cursor"
-                  value={merchantAllowlist}
-                  onChange={(event) => setMerchantAllowlist(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="merchant-block">
-                  <span>Merchant blocklist</span>
-                  <span className="field-hint-inline">Any match freezes</span>
-                </label>
-                <textarea
-                  id="merchant-block"
-                  className="textarea"
-                  rows={2}
-                  placeholder="TEMU, Stake"
-                  value={merchantBlocklist}
-                  onChange={(event) => setMerchantBlocklist(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="category-allow">
-                  <span>Category allowlist</span>
-                  <span className="field-hint-inline">Only these categories pass</span>
-                </label>
-                <textarea
-                  id="category-allow"
-                  className="textarea"
-                  rows={2}
-                  placeholder="software, cloud"
-                  value={categoryAllowlist}
-                  onChange={(event) => setCategoryAllowlist(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="category-block">
-                  <span>Category blocklist</span>
-                  <span className="field-hint-inline">Any match freezes</span>
-                </label>
-                <textarea
-                  id="category-block"
-                  className="textarea"
-                  rows={2}
-                  placeholder="gambling"
-                  value={categoryBlocklist}
-                  onChange={(event) => setCategoryBlocklist(event.target.value)}
-                />
-              </div>
-            </div>
-            <p className="field-hint">
-              Comma or newline separated. Matching is case-insensitive. Blocklists match the
-              merchant or category name as a substring; allowlists require an exact match.
-            </p>
-
-            {saveError ? (
-              <Alert tone="danger" title="Couldn’t save Spend Guard rules">
-                {saveError}
-              </Alert>
-            ) : null}
-            {saveMessage ? <Alert tone="success">{saveMessage}</Alert> : null}
-
-            <div className="button-row">
-              <button type="submit" className="btn btn-primary" disabled={saving || guardLoading}>
-                {saving ? <Spinner /> : <IconShield width={16} height={16} />}
-                {saving ? "Saving Spend Guard…" : "Save Spend Guard rules"}
-              </button>
-              {guardState ? (
+              <div className="button-row">
+                {guardState ? (
+                  <Pill tone={guardState.spend.frozen ? "danger" : "accent"} dot>
+                    {guardState.spend.frozen ? "Virtual card frozen" : "Virtual card active"}
+                  </Pill>
+                ) : null}
                 <button
                   type="button"
-                  className="btn btn-ghost"
-                  onClick={() => applyGuardState(guardState)}
-                  disabled={saving}
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => void loadGuard(activeCardId)}
+                  disabled={guardLoading}
                 >
-                  Reset form
+                  <IconRefresh width={14} height={14} />
+                  Reload
                 </button>
-              ) : null}
+              </div>
             </div>
-          </form>
-        </section>
+
+            {guardError ? (
+              <Alert tone="danger" title="Couldn't load Spend Guard rules">
+                {guardError}
+              </Alert>
+            ) : null}
+
+            <form className="stack" onSubmit={handleSave} noValidate>
+              <div className="guard-caps">
+                <div className="field">
+                  <label className="field-label" htmlFor="per-tx-cap">
+                    <span>Per-transaction cap</span>
+                    <span className="field-hint-inline">Single charge</span>
+                  </label>
+                  <div className="input-prefixed">
+                    <span aria-hidden="true">$</span>
+                    <input
+                      id="per-tx-cap"
+                      className="input input-money"
+                      inputMode="decimal"
+                      value={perTransactionCap}
+                      onChange={(event) =>
+                        setPerTransactionCap(event.target.value.replace(/[^\d.]/g, ""))
+                      }
+                      placeholder="25"
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="daily-cap">
+                    <span>Daily cap</span>
+                    <span className="field-hint-inline">Blank disables</span>
+                  </label>
+                  <div className="input-prefixed">
+                    <span aria-hidden="true">$</span>
+                    <input
+                      id="daily-cap"
+                      className="input input-money"
+                      inputMode="decimal"
+                      value={dailyCap}
+                      onChange={(event) =>
+                        setDailyCap(event.target.value.replace(/[^\d.]/g, ""))
+                      }
+                      placeholder="50"
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="lifetime-cap">
+                    <span>Lifetime cap</span>
+                    <span className="field-hint-inline">Total virtual card spend</span>
+                  </label>
+                  <div className="input-prefixed">
+                    <span aria-hidden="true">$</span>
+                    <input
+                      id="lifetime-cap"
+                      className="input input-money"
+                      inputMode="decimal"
+                      value={lifetimeCap}
+                      onChange={(event) =>
+                        setLifetimeCap(event.target.value.replace(/[^\d.]/g, ""))
+                      }
+                      placeholder="200"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="guard-lists">
+                <ChipListEditor
+                  id="merchant-allow"
+                  label="Merchant allowlist"
+                  hint="Only these merchants pass"
+                  chips={merchantAllowlist}
+                  onChange={setMerchantAllowlist}
+                  placeholder="OpenAI"
+                  tone="allow"
+                />
+                <ChipListEditor
+                  id="merchant-block"
+                  label="Merchant blocklist"
+                  hint="Any match freezes"
+                  chips={merchantBlocklist}
+                  onChange={setMerchantBlocklist}
+                  placeholder="Stake"
+                  tone="block"
+                />
+                <ChipListEditor
+                  id="category-allow"
+                  label="Category allowlist"
+                  hint="Only these categories pass"
+                  chips={categoryAllowlist}
+                  onChange={setCategoryAllowlist}
+                  placeholder="software"
+                  tone="allow"
+                />
+                <ChipListEditor
+                  id="category-block"
+                  label="Category blocklist"
+                  hint="Any match freezes"
+                  chips={categoryBlocklist}
+                  onChange={setCategoryBlocklist}
+                  placeholder="gambling"
+                  tone="block"
+                />
+              </div>
+              <p className="field-hint">
+                Press Enter or comma to add a chip. Matching is case-insensitive. Blocklists
+                match as a substring; allowlists require an exact match.
+              </p>
+
+              {saveError ? (
+                <Alert tone="danger" title="Couldn't save Spend Guard rules">
+                  {saveError}
+                </Alert>
+              ) : null}
+              {saveMessage ? <Alert tone="success">{saveMessage}</Alert> : null}
+
+              <div className="button-row">
+                <button
+                  type="submit"
+                  className="btn btn-gold"
+                  disabled={saving || guardLoading}
+                >
+                  {saving ? <Spinner /> : <IconShield width={15} height={15} />}
+                  {saving ? "Saving Spend Guard…" : "Save Spend Guard Rules"}
+                </button>
+                {guardState ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => applyGuardState(guardState)}
+                    disabled={saving}
+                  >
+                    Reset Form
+                  </button>
+                ) : null}
+              </div>
+            </form>
+          </section>
+
+          <aside className="guard-side">
+            <section className="surface-panel guard-snapshot-panel">
+              <div className="panel-head">
+                <div>
+                  <h2 className="panel-title">Spend Snapshot</h2>
+                  <p className="panel-sub">Live counters for this virtual card.</p>
+                </div>
+                <IconShield width={18} height={18} className="panel-icon-gold" />
+              </div>
+              {guardState ? (
+                <div className="snapshot-grid">
+                  <div className="snapshot-cell">
+                    <span className="meta-label">Lifetime spend</span>
+                    <span className="snapshot-value mono">
+                      {formatUsd(guardState.spend.cumulativeSpendUsd)}
+                    </span>
+                  </div>
+                  <div className="snapshot-cell">
+                    <span className="meta-label">Daily spend</span>
+                    <span className="snapshot-value mono">
+                      {formatUsd(guardState.spend.dailySpendUsd)}
+                    </span>
+                  </div>
+                  <div className="snapshot-cell">
+                    <span className="meta-label">Daily window</span>
+                    <span className="snapshot-value snapshot-value-small mono">
+                      {guardState.spend.dailySpendDate}
+                    </span>
+                  </div>
+                  <div className="snapshot-cell">
+                    <span className="meta-label">Freeze state</span>
+                    <span className="snapshot-value">
+                      {guardState.spend.frozen ? "Frozen" : "Active"}
+                    </span>
+                  </div>
+                </div>
+              ) : guardLoading ? (
+                <div className="quote-loading">
+                  <Spinner />
+                  <div>Loading Spend Guard state…</div>
+                </div>
+              ) : (
+                <p className="empty-copy">Load a virtual card to see its spend snapshot.</p>
+              )}
+            </section>
+
+            <section className="surface-panel guard-explain-panel">
+              <h2 className="panel-title">How a freeze happens</h2>
+              <ol className="mini-flow">
+                <li>
+                  <span className="step-index mono">01</span>
+                  <span>Vibed sends a signed <code className="mono">card.transaction</code> webhook.</span>
+                </li>
+                <li>
+                  <span className="step-index mono">02</span>
+                  <span>HMAC-SHA256 verification runs before the payload is trusted.</span>
+                </li>
+                <li>
+                  <span className="step-index mono">03</span>
+                  <span>Spend Guard checks caps and rules, then freezes the virtual card via Vibed.</span>
+                </li>
+              </ol>
+            </section>
+          </aside>
+        </div>
       ) : null}
 
-      <section className="panel panel-pad stack">
+      <section className="surface-panel audit-panel">
         <div className="panel-head">
           <div>
-            <h2 className="panel-title">Signed webhook audit log</h2>
+            <h2 className="panel-title">Signed Webhook Audit Log</h2>
             <p className="panel-sub">
               X-Vibed-Signature HMAC-SHA256 verdict and Spend Guard latency for every delivery
               {activeCardId ? " on this virtual card" : ""}.
@@ -485,7 +599,7 @@ export function SpendGuardView() {
               {auditError ? "Reconnecting" : "Live · 3s"}
             </Pill>
             {audit?.polledAt ? (
-              <span className="field-hint">Updated {formatTime(audit.polledAt)}</span>
+              <span className="field-hint mono">Updated {formatTime(audit.polledAt)}</span>
             ) : null}
           </div>
         </div>
@@ -493,28 +607,28 @@ export function SpendGuardView() {
         {summary ? (
           <div className="audit-summary">
             <div className="summary-tile">
-              <span className="stat-label">Events</span>
-              <span className="stat-value">{summary.total}</span>
+              <span className="meta-label">Events</span>
+              <span className="stat-value mono">{summary.total}</span>
             </div>
             <div className="summary-tile">
-              <span className="stat-label">HMAC verified</span>
-              <span className="stat-value">{summary.verified}</span>
+              <span className="meta-label">HMAC verified</span>
+              <span className="stat-value mono">{summary.verified}</span>
             </div>
             <div className="summary-tile">
-              <span className="stat-label">Rejected</span>
-              <span className="stat-value">{summary.rejected}</span>
+              <span className="meta-label">Rejected</span>
+              <span className="stat-value mono">{summary.rejected}</span>
             </div>
             <div className="summary-tile">
-              <span className="stat-label">Auto-frozen</span>
-              <span className="stat-value">{summary.frozen}</span>
+              <span className="meta-label">Auto-frozen</span>
+              <span className="stat-value mono">{summary.frozen}</span>
             </div>
             <div className="summary-tile">
-              <span className="stat-label">Avg guard latency</span>
-              <span className="stat-value">{formatLatency(summary.avg_guard_ms)}</span>
+              <span className="meta-label">Avg guard latency</span>
+              <span className="stat-value mono">{formatLatency(summary.avg_guard_ms)}</span>
             </div>
             <div className="summary-tile">
-              <span className="stat-label">Max guard latency</span>
-              <span className="stat-value">{formatLatency(summary.max_guard_ms)}</span>
+              <span className="meta-label">Max guard latency</span>
+              <span className="stat-value mono">{formatLatency(summary.max_guard_ms)}</span>
             </div>
           </div>
         ) : null}
@@ -527,7 +641,7 @@ export function SpendGuardView() {
 
         {entries.length === 0 ? (
           <div className="empty-copy-block">
-            <IconShield width={22} height={22} />
+            <IconShield width={20} height={20} />
             <div>
               <strong>No signed webhooks yet</strong>
               <p className="field-hint">
@@ -546,9 +660,13 @@ export function SpendGuardView() {
                   <th scope="col">Event</th>
                   <th scope="col">HMAC</th>
                   <th scope="col">Guard decision</th>
-                  <th scope="col">Charge</th>
+                  <th scope="col" className="align-right">
+                    Charge
+                  </th>
                   <th scope="col">Merchant / category</th>
-                  <th scope="col">Guard latency</th>
+                  <th scope="col" className="align-right">
+                    Latency
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -569,9 +687,11 @@ export function SpendGuardView() {
                       </div>
                     </td>
                     <td data-label="HMAC">
-                      <Pill tone={entry.signatureValid ? "accent" : "danger"} dot>
+                      <span
+                        className={`hmac-badge ${entry.signatureValid ? "hmac-ok" : "hmac-bad"}`}
+                      >
                         {entry.signatureValid ? "Verified" : "Rejected"}
-                      </Pill>
+                      </span>
                       <div className="field-hint mono">
                         {formatLatency(entry.hmacVerifyMs)} HMAC
                       </div>
@@ -590,7 +710,7 @@ export function SpendGuardView() {
                         </div>
                       ) : null}
                     </td>
-                    <td data-label="Charge" className="mono">
+                    <td data-label="Charge" className="mono align-right">
                       {entry.chargeUsd > 0 ? formatUsd(entry.chargeUsd) : "—"}
                     </td>
                     <td data-label="Merchant / category">
@@ -599,7 +719,7 @@ export function SpendGuardView() {
                         <div className="field-hint">{entry.category}</div>
                       ) : null}
                     </td>
-                    <td data-label="Guard latency" className="mono">
+                    <td data-label="Latency" className="mono align-right">
                       {formatLatency(entry.guardDecisionMs)}
                     </td>
                   </tr>

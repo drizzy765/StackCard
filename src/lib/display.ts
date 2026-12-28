@@ -130,7 +130,7 @@ export function guardReasonLabel(reason: string): string {
     case "declined_transaction":
       return "Declined charge";
     case "no_debit":
-      return "No debit amount";
+      return "No charge amount";
     case "missing_card_id":
       return "Missing virtual card id";
     case "freeze_failed":
