@@ -29,26 +29,8 @@ export function BrandMark(props: IconProps) {
       focusable="false"
       {...props}
     >
-      <rect x="4" y="8" width="20" height="15" rx="4" fill="currentColor" opacity="0.18" />
-      <rect
-        x="7"
-        y="5"
-        width="21"
-        height="16"
-        rx="4"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        fill="rgba(7,16,24,0.6)"
-      />
-      <path d="M11 11.5h13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="22.5" cy="16.5" r="1.4" fill="currentColor" />
-      <path
-        d="M8 25.2c3.4 1.3 7.4 1.9 12 1.9"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        opacity="0.55"
-      />
+      <path fill="#D4AF63" d="M6 4h16l4 4v6H12l-6-6z" />
+      <path fill="#F5F3EE" d="M26 28H10l-4-4v-6h14l6 6z" />
     </svg>
   );
 }
@@ -157,6 +139,40 @@ export function IconBolt(props: IconProps) {
   return (
     <svg {...base(props)}>
       <path d="M13 3.5 5.5 13H11l-1 7.5L18.5 11H13l0-7.5Z" />
+    </svg>
+  );
+}
+
+export function IconEye(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2.8 12S6 5.8 12 5.8 21.2 12 21.2 12 18 18.2 12 18.2 2.8 12 2.8 12Z" />
+      <circle cx="12" cy="12" r="2.7" />
+    </svg>
+  );
+}
+
+export function IconMenu(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  );
+}
+
+export function IconSnow(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+      <path d="m9.4 4.6 2.6 2 2.6-2M9.4 19.4l2.6-2 2.6 2" />
+    </svg>
+  );
+}
+
+export function IconPlus(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 5v14M5 12h14" />
     </svg>
   );
 }

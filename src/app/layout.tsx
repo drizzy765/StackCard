@@ -1,22 +1,26 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { JetBrains_Mono, Manrope } from "next/font/google";
 import { AppShell } from "@/components/AppShell";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const manrope = Manrope({
+  variable: "--font-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-mono",
   subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "StackCard — Cross-chain Solana virtual card with a Spend Guard",
+  title: "StackCard — Fund a Solana virtual card from any chain",
   description:
-    "Fund a zero-KYC Solana virtual card from Base, Arbitrum, Polygon, Ethereum, TRON, or Solana USDC in one transfer, with live Relay quotes and a signed-webhook Spend Guard that auto-freezes the virtual card on runaway spend.",
+    "StackCard funds a zero-KYC Solana virtual card from Base, Arbitrum, Polygon, Ethereum, TRON, BNB, Gnosis, or Hyperliquid with live Relay quotes and a signed-webhook Spend Guard that auto-freezes the virtual card on runaway spend.",
 };
 
 export default function RootLayout({
@@ -26,7 +30,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+      <body className={`${manrope.variable} ${jetbrainsMono.variable}`}>
         <AppShell>{children}</AppShell>
       </body>
     </html>
