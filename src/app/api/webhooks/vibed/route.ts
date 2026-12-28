@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
-import { freezeCardForMode, getRuntimeWebhookStore, getWebhookSecret, resolveWebhookMode } from "@/lib/runtime";
+import {
+  freezeCardForMode,
+  getRuntimeWebhookStore,
+  getWebhookSecret,
+  resolveWebhookMode,
+} from "@/lib/runtime";
 import { handleVibedWebhook } from "@/lib/webhooks/handler";
 import { parseVibedWebhookEvent } from "@/lib/vibed/webhook";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   const rawBody = await request.text();
@@ -14,7 +20,10 @@ export async function POST(request: Request) {
   try {
     secret = getWebhookSecret();
   } catch {
-    return NextResponse.json({ ok: false, error: "webhook_secret_unconfigured" }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: "webhook_secret_unconfigured" },
+      { status: 500 },
+    );
   }
 
   let livemode: boolean | undefined;
@@ -30,15 +39,12 @@ export async function POST(request: Request) {
     signature,
     secret,
     store: getRuntimeWebhookStore(),
-    freezeCard: async (cardId, idempotencyKey) => {
-      try {
-        await freezeCardForMode(mode, cardId, idempotencyKey);
-      } catch {
-        // Local skeleton: persist the freeze decision even if Vibed keys are unset.
-        // Production wiring on Day 5 must fail the webhook (non-2xx) so Vibed retries.
-      }
-    },
+    freezeCard: (cardId, idempotencyKey) =>
+      freezeCardForMode(mode, cardId, idempotencyKey),
   });
 
-  return NextResponse.json(result.body, { status: result.status });
+  return NextResponse.json(result.body, {
+    status: result.status,
+    headers: { "Cache-Control": "no-store" },
+  });
 }

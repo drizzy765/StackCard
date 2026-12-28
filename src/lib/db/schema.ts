@@ -1,8 +1,10 @@
 import {
   boolean,
+  integer,
   jsonb,
   numeric,
   pgTable,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -76,6 +78,10 @@ export const cards = pgTable(
     cumulativeSpendUsd: numeric("cumulative_spend_usd", { precision: 18, scale: 2 })
       .notNull()
       .default("0"),
+    dailySpendUsd: numeric("daily_spend_usd", { precision: 18, scale: 2 })
+      .notNull()
+      .default("0"),
+    dailySpendDate: text("daily_spend_date"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("cards_vibed_card_id_uidx").on(table.vibedCardId)],
@@ -90,7 +96,11 @@ export const guardRules = pgTable(
       .notNull(),
     cumulativeCapUsd: numeric("cumulative_cap_usd", { precision: 18, scale: 2 }).notNull(),
     singleChargeLimitUsd: numeric("single_charge_limit_usd", { precision: 18, scale: 2 }).notNull(),
+    dailyCapUsd: numeric("daily_cap_usd", { precision: 18, scale: 2 }),
     merchantAllowlist: jsonb("merchant_allowlist").$type<string[] | null>(),
+    merchantBlocklist: jsonb("merchant_blocklist").$type<string[] | null>(),
+    categoryAllowlist: jsonb("category_allowlist").$type<string[] | null>(),
+    categoryBlocklist: jsonb("category_blocklist").$type<string[] | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("guard_rules_card_id_uidx").on(table.cardId)],
@@ -120,6 +130,29 @@ export const freezeAuditLogs = pgTable("freeze_audit_logs", {
   freezeIdempotencyKey: text("freeze_idempotency_key").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const webhookAuditLogs = pgTable(
+  "webhook_audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    auditId: text("audit_id").notNull(),
+    eventId: text("event_id"),
+    eventType: text("event_type"),
+    cardId: text("card_id"),
+    livemode: boolean("livemode"),
+    signatureValid: boolean("signature_valid").notNull(),
+    hmacVerifyMs: real("hmac_verify_ms").notNull(),
+    guardDecisionMs: real("guard_decision_ms").notNull(),
+    decision: text("decision").notNull(),
+    reasons: jsonb("reasons").$type<string[]>().notNull(),
+    chargeUsd: numeric("charge_usd", { precision: 18, scale: 2 }).notNull().default("0"),
+    merchant: text("merchant"),
+    category: text("category"),
+    httpStatus: integer("http_status").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("webhook_audit_logs_audit_id_uidx").on(table.auditId)],
+);
 
 export const telemetryEvents = pgTable("telemetry_events", {
   id: uuid("id").defaultRandom().primaryKey(),

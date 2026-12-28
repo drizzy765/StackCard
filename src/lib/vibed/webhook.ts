@@ -125,6 +125,16 @@ export function readMerchant(data: Record<string, unknown>): string | null {
   return null;
 }
 
+export function readCategory(data: Record<string, unknown>): string | null {
+  if (typeof data.category === "string" && data.category.trim().length > 0) {
+    return data.category;
+  }
+  if (typeof data.merchant_category === "string" && data.merchant_category.trim().length > 0) {
+    return data.merchant_category;
+  }
+  return null;
+}
+
 export function isApprovedTransaction(data: Record<string, unknown>): boolean {
   if (typeof data.status === "string") {
     const status = data.status.toLowerCase();
