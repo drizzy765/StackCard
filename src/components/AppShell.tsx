@@ -11,6 +11,8 @@ const NAV_LINKS = [
   { href: "/card", label: "Virtual Card" },
   { href: "/guard", label: "Spend Guard" },
   { href: "/sandbox", label: "Sandbox" },
+  { href: "/benchmarks", label: "Benchmarks" },
+  { href: "/mcp", label: "Agents / MCP" },
 ];
 
 function Chrome({ children }: { children: ReactNode }) {
@@ -151,6 +153,8 @@ function Chrome({ children }: { children: ReactNode }) {
             <Link href="/card">Virtual Card</Link>
             <Link href="/guard">Spend Guard</Link>
             <Link href="/sandbox">Sandbox</Link>
+            <Link href="/benchmarks">Benchmarks</Link>
+            <Link href="/mcp">Agents / MCP</Link>
           </span>
         </div>
       </footer>
