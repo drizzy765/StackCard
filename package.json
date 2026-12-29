@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
     "benchmark": "tsx scripts/benchmark.ts",
+    "shots": "tsx scripts/capture-ui-shots.ts",
     "mcp": "tsx src/mcp/server.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/db-migrate.ts"
@@ -35,6 +36,7 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "15.5.31",
+    "playwright": "^1.66.0",
     "tailwindcss": "^4",
     "tsx": "^4.23.16",
     "typescript": "^5",

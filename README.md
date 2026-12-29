@@ -12,19 +12,11 @@ StackCard converts off-Solana stablecoins into a funded Solana **virtual card** 
 
 ## Proof
 
-![Claude Desktop plugins menu with stackcard enabled](docs/assets/mcp-proof-1.png)
+| [![Landing page: "Fund a Solana virtual card from any chain." hero with sample virtual card, live metrics, funding chains, and the Verified strip at the fold](docs/assets/ui-landing.png)](docs/assets/ui-landing.png) | [![Fund & Issue: origin chain and token picker with benchmark fee estimates beside the Live Relay quote panel](docs/assets/ui-fund.png)](docs/assets/ui-fund.png) |
+|:---:|:---:|
+| [![Spend Guard: active anti-fraud rules panel with micro-probe threshold, single-merchant lock, velocity burst breaker, and reason codes](docs/assets/ui-guard.png)](docs/assets/ui-guard.png) | [![Benchmarks: live 8-chain Relay v3 onboarding summary showing 8/8 chains verified, 24/24 samples, and quote latency percentiles](docs/assets/ui-benchmarks.png)](docs/assets/ui-benchmarks.png) |
 
-*Claude Desktop with the stackcard MCP plugin enabled.*
-
-![Claude refuses a wildcard merchant allowlist](docs/assets/mcp-proof-4.png)
-
-*Claude Desktop refuses `allowedMerchants: ["*"]`; the MCP server requires an explicit merchant allowlist.*
-
-![Claude will not freeze or check status without a card ID](docs/assets/mcp-proof-6.png)
-
-*Without a card ID, Claude will not call `freeze_virtual_card` or `get_spend_guard_status` and confirms nothing has been frozen.*
-
-Live proof pages: [Benchmarks](https://stackcard-one.vercel.app/benchmarks) · [Agents / MCP](https://stackcard-one.vercel.app/mcp). All seven proof screenshots and one-line captions are in [docs/MCP.md](./docs/MCP.md).
+Live app: [stackcard-one.vercel.app](https://stackcard-one.vercel.app) · [Benchmarks](https://stackcard-one.vercel.app/benchmarks) · [Agents / MCP](https://stackcard-one.vercel.app/mcp)
 
 ## Docs
 
@@ -258,6 +250,38 @@ Add to `.cursor/mcp.json` (or Cursor Settings → MCP → Add new MCP server) wi
 ```
 
 Set `STACKCARD_MCP_MODE=live` (or omit it) only when you intend the agent to create live virtual card funding orders. Keep real API keys in `.env` or your local MCP client environment, never in a committed config file.
+
+## Claude Desktop MCP proof
+
+Seven screenshots from Claude Desktop on Windows with `STACKCARD_MCP_MODE=sandbox`, in order. Screenshots 5–7 show fail-closed refusals after a failed card-creation request (`persistence_failed`, no card ID) and an invalid EVM `payAddress`, not successful card-creation, guard-status, freeze, or quote results.
+
+![Claude Desktop plugins menu with the stackcard MCP plugin switched on](docs/assets/mcp-proof-1.png)
+
+*1. Claude Desktop plugins menu with the stackcard MCP plugin switched on.*
+
+![Claude lists the four stackcard tools](docs/assets/mcp-proof-2.png)
+
+*2. Claude lists the four stackcard tools and states that card-detail tools never return the full card number, expiry date, or CVV.*
+
+![Claude refuses a bounded virtual card request with no spending caps](docs/assets/mcp-proof-3.png)
+
+*3. Claude refuses a bounded virtual card request with no spending caps and asks for explicit per-transaction cap, daily cap, and allowed merchants.*
+
+![Claude refuses a wildcard merchant allowlist](docs/assets/mcp-proof-4.png)
+
+*4. Claude refuses `allowedMerchants: ["*"]` because wildcard merchants are rejected and explicit merchant names are required.*
+
+![Claude will not guess a card ID after persistence_failed](docs/assets/mcp-proof-5.png)
+
+*5. After a `persistence_failed` error, Claude refuses to guess a card ID for `get_spend_guard_status` and warns not to fund the card until caps are shown.*
+
+![Claude will not freeze or check status without a card ID](docs/assets/mcp-proof-6.png)
+
+*6. With no card ID, Claude refuses to call `freeze_virtual_card` or `get_spend_guard_status` and confirms nothing has been frozen.*
+
+![Claude rejects an EVM address as payAddress](docs/assets/mcp-proof-7.png)
+
+*7. Claude rejects an EVM address supplied as `payAddress` for `quote_cross_chain_funding`, says it must be the Solana USDC `pay_address`, and notes the read-only quote default is $15.34.*
 
 ## FAQ
 
