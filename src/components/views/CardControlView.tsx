@@ -140,6 +140,7 @@ export function CardControlView() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [guardSummary, setGuardSummary] = useState<GuardStateResponse | null>(null);
+  const [capExceededFreeze, setCapExceededFreeze] = useState(false);
   const [transactions, setTransactions] = useState<VirtualCardTransaction[]>([]);
   const [transactionsLoading, setTransactionsLoading] = useState(false);
   const [transactionsError, setTransactionsError] = useState<string | null>(null);
@@ -186,6 +187,14 @@ export function CardControlView() {
         const result = await stackcardApi.getCard(apiBase, id);
         if (requestId !== lookupRequestRef.current) return;
         setCard(result.card);
+        setCapExceededFreeze(false);
+        void stackcardApi.getAudit(apiBase, id, 30).then((audit) => {
+          if (requestId !== lookupRequestRef.current) return;
+          const lastFreeze = audit.entries.find((entry) => entry.decision === "freeze");
+          setCapExceededFreeze(Boolean(result.card.frozen && lastFreeze?.reasons.some((reason) =>
+            reason === "DAILY_CAP_EXCEEDED" || reason === "LIFETIME_CAP_EXCEEDED",
+          )));
+        }).catch(() => setCapExceededFreeze(false));
         setError(null);
         setNotFound(false);
         setBusyRetry(null);
@@ -678,6 +687,12 @@ export function CardControlView() {
               {card.frozen && !card.activation_pending ? (
                 <Alert tone="warn" title="Virtual card frozen">
                   New payments are blocked. Unfreeze the virtual card when you are ready.
+                </Alert>
+              ) : null}
+              {card.frozen && capExceededFreeze ? (
+                <Alert tone="warn" title="Raise the cap before unfreezing">
+                  This virtual card reached its daily or lifetime cap. Update and save the cap in
+                  <Link href="/guard" className="text-link"> Spend Guard</Link> before unfreezing.
                 </Alert>
               ) : null}
 

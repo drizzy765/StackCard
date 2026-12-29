@@ -37,7 +37,8 @@ export function McpView() {
           Hermes. Agents can quote cross-chain funding, request bounded virtual cards, inspect
           Spend Guard status, and freeze a virtual card. Caps and a merchant allowlist are
           required, micro-probe protection and the velocity burst breaker are forced on, and
-          raw PAN/CVV is never returned.
+          raw PAN/CVV is never returned. Spend Guard uses saved rules after an approved charge;
+          the triggering charge still goes through.
         </p>
       </header>
 
@@ -83,8 +84,9 @@ export function McpView() {
             <IconCheck width={18} height={18} />
             <strong>Allowlist is required</strong>
             <span>
-              <code className="mono">allowedMerchants</code> must be a non-empty list of exact
-              merchants. Empty lists and wildcard entries are rejected, so unrestricted virtual
+              <code className="mono">allowedMerchants</code> must be a non-empty list of
+              merchant names. Names ignore case, spaces, and punctuation; a whole-word or
+              four-character prefix match is accepted. Empty lists and wildcard entries are rejected, so unrestricted virtual
               cards cannot be requested.
             </span>
           </div>
@@ -92,7 +94,7 @@ export function McpView() {
             <IconShield width={18} height={18} />
             <strong>Breakers are forced on</strong>
             <span>
-              {`Micro-probe protection and the velocity burst breaker (${exampleGuard.velocityMaxTx} tx / ${exampleGuard.velocityWindowSec}s) are forced on; callers cannot disable or tune them through the tool.`}
+              {`Micro-probe protection defaults to $${exampleGuard.microProbeThresholdUsd?.toFixed(2)}: one small purchase passes, then a second non-allowlisted charge within 10 minutes trips it. Velocity (${exampleGuard.velocityMaxTx} tx / ${exampleGuard.velocityWindowSec}s) is also on; callers cannot disable either breaker.`}
             </span>
           </div>
           <div className="mcp-zero-trust-item">

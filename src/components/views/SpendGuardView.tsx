@@ -482,6 +482,12 @@ export function SpendGuardView() {
   const hasVerifiedCard = Boolean(
     activeCardId && verifiedCardId === activeCardId && guardState,
   );
+  const latestFreeze = entries.find((entry) => entry.decision === "freeze");
+  const capExceededFreeze = Boolean(
+    guardState?.spend.frozen && latestFreeze?.reasons.some((reason) =>
+      reason === "DAILY_CAP_EXCEEDED" || reason === "LIFETIME_CAP_EXCEEDED",
+    ),
+  );
   const activeRules =
     hasVerifiedCard && guardState ? guardState.rules : DEFAULT_GUARD_RULES;
 
@@ -574,6 +580,12 @@ export function SpendGuardView() {
                 {guardError}
               </Alert>
             ) : null}
+            {capExceededFreeze ? (
+              <Alert tone="warn" title="Raise your cap before unfreezing">
+                This virtual card reached its daily or lifetime cap. Increase the relevant cap
+                below and save these rules before you unfreeze it.
+              </Alert>
+            ) : null}
 
             <form className="stack" onSubmit={handleSave} noValidate>
               <div className="guard-caps">
@@ -657,8 +669,9 @@ export function SpendGuardView() {
                   <span className="toggle-copy">
                     <span className="toggle-title">Micro-probe / card-testing detector</span>
                     <span className="field-hint">
-                      Freezes any small charge at or below the threshold from a merchant not on
-                      the allowlist.
+                      A single small purchase is allowed. A second charge at or below this
+                      threshold from a merchant outside the allowlist within 10 minutes freezes
+                      the virtual card.
                     </span>
                   </span>
                 </label>

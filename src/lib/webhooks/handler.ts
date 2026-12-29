@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { WebhookAuditEntry } from "@/lib/api-types";
-import { evaluateSpendGuard } from "@/lib/guard/engine";
+import { evaluateSpendGuard, isMerchantAllowed } from "@/lib/guard/engine";
+import { DEFAULT_GUARD_RULES } from "@/lib/guard/rules";
 import {
   isApprovedTransaction,
   parseVibedWebhookEvent,
@@ -68,34 +69,40 @@ function readPaymentId(data: Record<string, unknown>): string | null {
   return null;
 }
 
-async function applyPendingGuardRules(
+function readPaymentAmount(data: Record<string, unknown>): number | undefined {
+  const payment = data.payment && typeof data.payment === "object" && !Array.isArray(data.payment)
+    ? data.payment as Record<string, unknown>
+    : null;
+  const amount = data.amount_usd ?? payment?.amount_usd;
+  return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? amount : undefined;
+}
+
+function defaultsForLoadedAmount(amountUsd: number | undefined) {
+  if (typeof amountUsd !== "number" || !Number.isFinite(amountUsd) || amountUsd <= 0) {
+    return DEFAULT_GUARD_RULES;
+  }
+  const cap = Math.round(amountUsd * 100) / 100;
+  return {
+    ...DEFAULT_GUARD_RULES,
+    cumulativeCapUsd: Math.max(DEFAULT_GUARD_RULES.cumulativeCapUsd, cap),
+    singleChargeLimitUsd: cap,
+    dailyCapUsd: cap,
+  };
+}
+
+export async function applyCardGuardRules(
   store: WebhookStore,
   paymentId: string | null,
   cardId: string,
+  amountUsd?: number,
 ): Promise<void> {
-  if (!paymentId) return;
-  try {
-    const pending = await store.getPendingGuardRules(paymentId);
-    if (pending) {
-      await store.setRules(cardId, pending);
-      await store.deletePendingGuardRules(paymentId);
-    }
-  } catch {
-    // Pending rules are best-effort; never block webhook acknowledgement.
-  }
-}
-
-async function ownerRefForPayment(
-  store: WebhookStore,
-  paymentId: string | null,
-): Promise<string | undefined> {
-  if (!paymentId) return undefined;
-  try {
-    const intent = await store.getPaymentIntentByVibedId(paymentId);
-    return intent?.clientRef ?? undefined;
-  } catch {
-    return undefined;
-  }
+  const pending = paymentId ? await store.getPendingGuardRules(paymentId) : null;
+  const loadedAmountKnown = typeof amountUsd === "number" && Number.isFinite(amountUsd) && amountUsd > 0;
+  await store.applyIssuedRules(cardId, pending ?? defaultsForLoadedAmount(amountUsd), {
+    isDefault: pending === null,
+    replaceDefault: pending !== null || loadedAmountKnown,
+  });
+  if (pending && paymentId) await store.deletePendingGuardRules(paymentId);
 }
 
 export async function handleVibedWebhook(
@@ -236,9 +243,16 @@ export async function handleVibedWebhook(
           merchant,
           category,
           recentTransactionTimestamps: card.recentTransactionTimestamps,
+          recentMicroProbeTimestamps: card.recentMicroProbeTimestamps,
           nowMs,
         });
         guardDecisionMs = roundMs(performance.now() - guardStart);
+        const rawProbeThreshold = card.rules.microProbeThresholdUsd;
+        const probeThreshold = typeof rawProbeThreshold === "number" &&
+          Number.isFinite(rawProbeThreshold) && rawProbeThreshold > 0 ? rawProbeThreshold : 2;
+        const isMicroProbeCandidate = card.rules.microProbeProtection !== false &&
+          decision.chargeUsd <= probeThreshold &&
+          !isMerchantAllowed(merchant, card.rules.merchantAllowlist);
 
         if (decision.action === "freeze") {
           try {
@@ -281,6 +295,7 @@ export async function handleVibedWebhook(
 
           await input.store.addSpend(cardId, decision.chargeUsd);
           await input.store.recordTransactionTimestamp(cardId, nowMs);
+          if (isMicroProbeCandidate) await input.store.recordMicroProbeTimestamp(cardId, nowMs);
           await input.store.markFrozen(cardId);
           await input.store.recordFreeze({
             cardId,
@@ -303,6 +318,7 @@ export async function handleVibedWebhook(
         } else {
           await input.store.addSpend(cardId, decision.chargeUsd);
           await input.store.recordTransactionTimestamp(cardId, nowMs);
+          if (isMicroProbeCandidate) await input.store.recordMicroProbeTimestamp(cardId, nowMs);
           auditDecision = "allow";
           auditReasons = [];
           guardSummary = {
@@ -348,29 +364,41 @@ export async function handleVibedWebhook(
           : null;
       const cardTypeRaw = event.data.card_type ?? paymentObject?.card_type;
       const paymentId = readPaymentId(event.data);
-      await input.store.upsertCardRecord({
-        vibedCardId: cardId,
-        mode: event.livemode === false ? "sandbox" : "live",
-        cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
-        status: "active",
-        clientRef: await ownerRefForPayment(input.store, paymentId),
-      });
-      await applyPendingGuardRules(input.store, paymentId, cardId);
+      try {
+        const intent = paymentId ? await input.store.getPaymentIntentByVibedId(paymentId) : null;
+        await input.store.upsertCardRecord({
+          vibedCardId: cardId,
+          mode: event.livemode === false ? "sandbox" : "live",
+          cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
+          status: "active",
+          clientRef: intent?.clientRef ?? undefined,
+        });
+        await applyCardGuardRules(input.store, paymentId, cardId, intent?.amountUsd ?? readPaymentAmount(event.data));
+      } catch {
+        await input.store.releaseProcessed(event.id);
+        return { status: 502, body: { ok: false, error: "guard_rules_apply_failed", eventId: event.id } };
+      }
     }
     auditReasons = ["payment_completed"];
   } else if (event.type === "card.issued") {
     if (cardId) {
       const paymentId = readPaymentId(event.data);
-      await input.store.upsertCardRecord({
-        vibedCardId: cardId,
-        mode: event.livemode === false ? "sandbox" : "live",
-        cardType:
-          typeof event.data.card_type === "string" ? event.data.card_type : "unknown",
-        status:
-          typeof event.data.status === "string" ? event.data.status : "active",
-        clientRef: await ownerRefForPayment(input.store, paymentId),
-      });
-      await applyPendingGuardRules(input.store, paymentId, cardId);
+      try {
+        const intent = paymentId ? await input.store.getPaymentIntentByVibedId(paymentId) : null;
+        await input.store.upsertCardRecord({
+          vibedCardId: cardId,
+          mode: event.livemode === false ? "sandbox" : "live",
+          cardType:
+            typeof event.data.card_type === "string" ? event.data.card_type : "unknown",
+          status:
+            typeof event.data.status === "string" ? event.data.status : "active",
+          clientRef: intent?.clientRef ?? undefined,
+        });
+        await applyCardGuardRules(input.store, paymentId, cardId, intent?.amountUsd ?? readPaymentAmount(event.data));
+      } catch {
+        await input.store.releaseProcessed(event.id);
+        return { status: 502, body: { ok: false, error: "guard_rules_apply_failed", eventId: event.id } };
+      }
     }
     auditReasons = ["virtual_card_issued"];
   } else if (event.type === "card.failed") {

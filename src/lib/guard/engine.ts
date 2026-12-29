@@ -78,12 +78,32 @@ export type GuardInput = {
   category?: string | null;
   /** Prior transaction timestamps (epoch ms) for the velocity burst breaker. */
   recentTransactionTimestamps?: number[] | null;
+  /** Prior non-allowlisted micro-probe timestamps (epoch ms). */
+  recentMicroProbeTimestamps?: number[] | null;
   /** Evaluation timestamp in epoch ms. Defaults to Date.now(). */
   nowMs?: number;
 };
 
 function normalize(value: string): string {
   return value.trim().toUpperCase();
+}
+
+function compactMerchant(value: string): string {
+  return value.normalize("NFKC").toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function merchantMatches(configured: string, billed: string): boolean {
+  const needle = compactMerchant(configured);
+  if (!needle) return false;
+  const billedCompact = compactMerchant(billed);
+  if (needle === billedCompact) return true;
+  const words = billed.normalize("NFKC").toUpperCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.some((word) => compactMerchant(word) === needle) ||
+    ([...needle].length >= 4 && billedCompact.startsWith(needle));
+}
+
+export function isMerchantAllowed(merchant: string | null | undefined, allowlist: string[] | null | undefined): boolean {
+  return Boolean(merchant) && (allowlist ?? []).some((entry) => merchantMatches(entry, merchant!));
 }
 
 function normalizeList(list: string[] | null | undefined): string[] {
@@ -140,7 +160,7 @@ export function evaluateSpendGuard(input: GuardInput): GuardDecision {
 
   const allowlist = normalizeList(input.rules.merchantAllowlist);
   const merchantNormalized = input.merchant ? normalize(input.merchant) : "";
-  const merchantAuthorized = merchantNormalized.length > 0 && allowlist.includes(merchantNormalized);
+  const merchantAuthorized = isMerchantAllowed(input.merchant, allowlist);
   if (
     chargeCents > 0 &&
     allowlist.length > 0 &&
@@ -180,7 +200,15 @@ export function evaluateSpendGuard(input: GuardInput): GuardDecision {
         : DEFAULT_MICRO_PROBE_THRESHOLD_USD;
     const thresholdCents = usdToCents(thresholdUsd);
     if (chargeCents <= thresholdCents && !merchantAuthorized) {
-      reasons.push("MICRO_PROBE_DETECTED");
+      const nowMs = typeof input.nowMs === "number" && Number.isFinite(input.nowMs)
+        ? input.nowMs
+        : Date.now();
+      const windowStart = nowMs - 10 * 60 * 1000;
+      const priorMicroProbes = (input.recentMicroProbeTimestamps ?? []).filter(
+        (timestamp) => typeof timestamp === "number" && Number.isFinite(timestamp) &&
+          timestamp >= windowStart && timestamp <= nowMs,
+      ).length;
+      if (priorMicroProbes >= 1) reasons.push("MICRO_PROBE_DETECTED");
     }
   }
 
@@ -190,7 +218,7 @@ export function evaluateSpendGuard(input: GuardInput): GuardDecision {
     chargeCents > 0 &&
     typeof lockRaw === "string" &&
     lockRaw.trim().length > 0 &&
-    normalize(lockRaw) !== merchantNormalized
+    (!input.merchant || !merchantMatches(lockRaw, input.merchant))
   ) {
     reasons.push("MERCHANT_LOCK_VIOLATION");
   }

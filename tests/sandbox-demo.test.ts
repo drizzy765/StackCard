@@ -64,13 +64,15 @@ describe("sandbox demo", () => {
     expect(body.scenario).toBe("micro_probe");
     expect(body.frozen).toBe(true);
     expect(body.rules?.microProbeThresholdUsd).toBe(2);
-    expect(body.charges).toHaveLength(1);
+    expect(body.charges).toHaveLength(2);
     expect(body.charges?.[0]).toMatchObject({
       amount_usd: 0.62,
       merchant: "Unknown Merchant",
-      frozen: true,
+      frozen: false,
     });
-    expect(body.charges?.[0]?.decision.reasons).toContain("MICRO_PROBE_DETECTED");
+    expect(body.charges?.[0]?.decision.reasons).not.toContain("MICRO_PROBE_DETECTED");
+    expect(body.charges?.[1]).toMatchObject({ amount_usd: 0.62, frozen: true });
+    expect(body.charges?.[1]?.decision.reasons).toContain("MICRO_PROBE_DETECTED");
     expect(sandboxVerdict(body)).toMatch(/\$0\.62/);
     expect(sandboxVerdict(body)).toMatch(/micro-probe/i);
     expect(sandboxVerdict(body)).toMatch(/virtual card was frozen/);

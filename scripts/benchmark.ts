@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { WebhookAuditEntry } from "../src/lib/api-types";
@@ -632,7 +632,7 @@ async function runPartB(): Promise<PartBResult> {
     return result;
   }
 
-  /* ----------------------- 200 micro-probe attacks ----------------------- */
+  /* ----------------------- 200 two-charge micro-probes ------------------ */
   const microLabeled = 200;
   const microAmounts = [0.62, 0.99, 1.0, 1.99, 0.5];
   let microDeliveries = 0;
@@ -641,7 +641,7 @@ async function runPartB(): Promise<PartBResult> {
   let microReason = 0;
   for (let i = 0; i < microLabeled; i += 1) {
     const cardId = `pp_bench_micro_${i}`;
-    await seedCard(cardId, antiFraudRules());
+    await seedCard(cardId, antiFraudRules({ merchantAllowlist: [] }));
     const amount =
       i < microAmounts.length
         ? microAmounts[i]!
@@ -655,12 +655,16 @@ async function runPartB(): Promise<PartBResult> {
       amount,
       nowMs,
     );
-    const result = await deliver(rawBody, signVibedPayload(rawBody, BENCHMARK_SECRET), nowMs);
+    const firstResult = await deliver(rawBody, signVibedPayload(rawBody, BENCHMARK_SECRET), nowMs);
+    microDeliveries += 1;
+    const secondAt = nowMs + 60_000;
+    const secondBody = buildTransactionBody(`evt_bench_micro_second_${i}`, cardId, merchant, amount, secondAt);
+    const result = await deliver(secondBody, signVibedPayload(secondBody, BENCHMARK_SECRET), secondAt);
     microDeliveries += 1;
     const reasons = result.body.guard?.reasons ?? [];
     if (result.body.frozen === true) microFrozen += 1;
     if (reasons.includes("MICRO_PROBE_DETECTED")) microReason += 1;
-    if (result.body.frozen === true && reasons.includes("MICRO_PROBE_DETECTED")) {
+    if (firstResult.body.frozen === false && result.body.frozen === true && reasons.includes("MICRO_PROBE_DETECTED")) {
       microSuccess += 1;
     }
   }
@@ -991,6 +995,7 @@ async function runPartB(): Promise<PartBResult> {
   let benignAllowed = 0;
   let benignFalseFreezes = 0;
   let benignSmallAuthorized = 0;
+  let benignMerchantVariants = 0;
   const benignCards = 20;
   const benignChargesPerCard = 10;
   const smallAmounts = [0.99, 1.49, 1.99];
@@ -998,10 +1003,15 @@ async function runPartB(): Promise<PartBResult> {
     const cardId = `pp_bench_benign_${cardIndex}`;
     await seedCard(cardId, antiFraudRules());
     for (let chargeIndex = 0; chargeIndex < benignChargesPerCard; chargeIndex += 1) {
-      const merchant =
+      const merchant = chargeIndex === 1
+        ? "DEEPSEEK*API"
+        :
         BENIGN_MERCHANTS[(cardIndex * 3 + chargeIndex) % BENIGN_MERCHANTS.length]!;
       const isSmallAuthorized = (cardIndex + chargeIndex) % 10 === 0;
-      const amountUsd = isSmallAuthorized
+      if (merchant === "DEEPSEEK*API") benignMerchantVariants += 1;
+      const amountUsd = chargeIndex === 0
+        ? 0.62
+        : isSmallAuthorized
         ? smallAmounts[(cardIndex + chargeIndex) % smallAmounts.length]!
         : round2(2.2 + rng() * 10.3);
       if (isSmallAuthorized) benignSmallAuthorized += 1;
@@ -1104,7 +1114,7 @@ async function runPartB(): Promise<PartBResult> {
       },
       success_count: microSuccess,
       rate_percent: pct(microSuccess, microLabeled),
-      notes: "$0.50-$1.99 charges from unknown merchants, including $0.62, $0.99, $1.00, and $1.99.",
+        notes: "Each labeled attack is two matching $0.50-$1.99 charges from an unknown merchant 60 seconds apart; the first passes and the second freezes.",
     },
     {
       id: "merchant_drift",
@@ -1197,10 +1207,11 @@ async function runPartB(): Promise<PartBResult> {
         allowed: benignAllowed,
         false_freezes: benignFalseFreezes,
         small_authorized_charges: benignSmallAuthorized,
+        merchant_name_variants: benignMerchantVariants,
       },
       success_count: benignAllowed,
       rate_percent: pct(benignAllowed, benignLabeled),
-      notes: "20 virtual cards x 10 charges across DeepSeek, Anthropic, Cursor, OpenAI, and Vercel; includes allowlisted sub-$2 charges.",
+        notes: "20 virtual cards x 10 charges across DeepSeek, Anthropic, Cursor, OpenAI, and Vercel; includes one $0.62 legitimate purchase per card and DEEPSEEK*API billing-name variants.",
     },
   ];
 
@@ -1390,9 +1401,14 @@ function renderReport(
 }
 
 async function main(): Promise<void> {
-  loadLocalEnv();
+  const partBOnly = process.argv.includes("--part-b");
+  const outDir = path.resolve(process.cwd(), "benchmarks");
+  const previous = partBOnly
+    ? JSON.parse(readFileSync(path.join(outDir, "latest.json"), "utf8")) as { part_a: PartAResult }
+    : null;
+  if (!partBOnly) loadLocalEnv();
   const generatedAt = new Date().toISOString();
-  const partA = await runPartA();
+  const partA = previous?.part_a ?? await runPartA();
   const partB = await runPartB();
   const report: {
     generated_at: string;
@@ -1402,7 +1418,7 @@ async function main(): Promise<void> {
     part_b: PartBResult;
   } = {
     generated_at: generatedAt,
-    reproduce: "npm run benchmark",
+    reproduce: partBOnly ? "node --import tsx scripts/benchmark.ts --part-b" : "npm run benchmark",
     environment: {
       node: process.version,
       platform: process.platform,
@@ -1415,12 +1431,11 @@ async function main(): Promise<void> {
   const jsonText = `${JSON.stringify(report, null, 2)}\n`;
   const markdown = renderReport(generatedAt, partA, partB);
 
-  const relayKey = resolveRelayKey();
+  const relayKey = partBOnly ? null : resolveRelayKey();
   if (relayKey && (jsonText.includes(relayKey) || markdown.includes(relayKey))) {
     throw new Error("Refusing to write benchmark output containing a secret.");
   }
 
-  const outDir = path.resolve(process.cwd(), "benchmarks");
   mkdirSync(outDir, { recursive: true });
   const jsonPath = path.join(outDir, "latest.json");
   const reportPath = path.join(outDir, "BENCHMARK_REPORT.md");
