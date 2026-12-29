@@ -253,7 +253,9 @@ Set `STACKCARD_MCP_MODE=live` (or omit it) only when you intend the agent to cre
 
 ## Claude Desktop MCP proof
 
-Seven screenshots from Claude Desktop on Windows with `STACKCARD_MCP_MODE=sandbox`, in order. Screenshots 5–7 show fail-closed refusals after a failed card-creation request (`persistence_failed`, no card ID) and an invalid EVM `payAddress`, not successful card-creation, guard-status, freeze, or quote results.
+Eight screenshots from Claude Desktop on Windows. Screenshots 1–4 show the plugins menu, tool list, and schema refusals. Screenshots 5–7 ran in Vibed sandbox mode (`STACKCARD_MCP_MODE=sandbox`, `livemode: false`) with the guard state held in memory because the database was unreachable: they create a bounded test card, read its Spend Guard status, and freeze it. Screenshot 8 is a separate live Relay quote from Base using test addresses; Vibed sandbox returns a placeholder pay address, so the quote is separate from the sandbox card, and no funds were sent.
+
+> **Warning:** Do not send funds to the deposit address shown in screenshot 8. It is a quote-only demo with test addresses.
 
 ![Claude Desktop plugins menu with the stackcard MCP plugin switched on](docs/assets/mcp-proof-1.png)
 
@@ -271,17 +273,21 @@ Seven screenshots from Claude Desktop on Windows with `STACKCARD_MCP_MODE=sandbo
 
 *4. Claude refuses `allowedMerchants: ["*"]` because wildcard merchants are rejected and explicit merchant names are required.*
 
-![Claude will not guess a card ID after persistence_failed](docs/assets/mcp-proof-5.png)
+![Claude Desktop shows a Vibed sandbox bounded virtual card created with a card ID and test pay address, and no card number or CVV](docs/assets/mcp-proof-5.png)
 
-*5. After a `persistence_failed` error, Claude refuses to guess a card ID for `get_spend_guard_status` and warns not to fund the card until caps are shown.*
+*5. Vibed sandbox mode: `request_bounded_virtual_card` creates a bounded test card (`livemode: false`, held in memory because the database is unreachable) and returns the card ID and sandbox pay address, never a card number or CVV.*
 
-![Claude will not freeze or check status without a card ID](docs/assets/mcp-proof-6.png)
+![Claude Desktop shows Spend Guard status for the sandbox test card with per-transaction, daily, and lifetime remaining caps and anti-fraud rules](docs/assets/mcp-proof-6.png)
 
-*6. With no card ID, Claude refuses to call `freeze_virtual_card` or `get_spend_guard_status` and confirms nothing has been frozen.*
+*6. Vibed sandbox mode: `get_spend_guard_status` reports the test card active and not frozen with $5 per-transaction, $20 daily, and $20 lifetime remaining, DeepSeek allowlisted, micro-probe at $2, and the velocity breaker at 3 transactions per 60 seconds.*
 
-![Claude rejects an EVM address as payAddress](docs/assets/mcp-proof-7.png)
+![Claude Desktop shows the sandbox test card frozen with an mcp.freeze audit event and $0 spend](docs/assets/mcp-proof-7.png)
 
-*7. Claude rejects an EVM address supplied as `payAddress` for `quote_cross_chain_funding`, says it must be the Solana USDC `pay_address`, and notes the read-only quote default is $15.34.*
+*7. Vibed sandbox mode: `freeze_virtual_card` freezes the test card and records one `mcp.freeze` audit event (`MCP_EMERGENCY_FREEZE`) at a $0 charge while spend stays $0.*
+
+![Claude Desktop shows a live Relay quote from Base using test addresses with a quote-only deposit address, no funds sent](docs/assets/mcp-proof-8.png)
+
+*8. Live Relay quote from Base for 15.34 USDC using test addresses, separate from the sandbox card because Vibed sandbox returns a placeholder pay address; no funds were sent — do not send funds to the deposit address shown.*
 
 ## FAQ
 
