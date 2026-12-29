@@ -72,4 +72,58 @@ describe("Vibed client dual-mode keys and Idempotency-Key", () => {
     expect(headers.get("Authorization")).toBe("Bearer vbd_test_abc");
     expect(headers.get("Idempotency-Key")).toBe("pay-user-1");
   });
+
+  it("calls Vibed sandbox pay and activate endpoints with Idempotency-Key", async () => {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify({ id: "card_test_1", status: "active" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const client = new VibedClient({
+      mode: "sandbox",
+      apiKey: "vbd_test_abc",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await client.paySandboxPayment("pay_test_1", "sandbox-pay-pay_test_1");
+    await client.activateSandboxCard("card_test_1", "sandbox-activate-card_test_1");
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const [payUrl, payInit] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(payUrl).toBe("https://vibed.cards/api/v1/sandbox/payments/pay_test_1/pay");
+    expect(payInit.method).toBe("POST");
+    expect(new Headers(payInit.headers).get("Idempotency-Key")).toBe(
+      "sandbox-pay-pay_test_1",
+    );
+    expect(payInit.body).toBe("{}");
+
+    const [activateUrl, activateInit] = fetchImpl.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(activateUrl).toBe(
+      "https://vibed.cards/api/v1/sandbox/cards/card_test_1/activate",
+    );
+    expect(activateInit.method).toBe("POST");
+    expect(new Headers(activateInit.headers).get("Idempotency-Key")).toBe(
+      "sandbox-activate-card_test_1",
+    );
+  });
+
+  it("refuses sandbox pay and activate calls in live mode", async () => {
+    const fetchImpl = vi.fn();
+    const client = new VibedClient({
+      mode: "live",
+      apiKey: "vbd_live_xyz",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    await expect(client.paySandboxPayment("pay_1", "idem-1")).rejects.toThrow(
+      /vbd_test_/,
+    );
+    await expect(client.activateSandboxCard("card_1", "idem-2")).rejects.toThrow(
+      /vbd_test_/,
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });

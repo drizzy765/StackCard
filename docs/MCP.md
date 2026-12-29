@@ -8,7 +8,7 @@ Run it with:
 npm run --silent mcp
 ```
 
-`--silent` keeps npm's startup banner out of stdout so the JSON-RPC stream stays valid. The process logs `stackcard-mcp ready on stdio` to stderr. When `DATABASE_URL` is set, rules and guard state are shared with the Next.js app through Neon Postgres; without it the server uses the in-memory `MemoryWebhookStore` for that process only. See `.env.example` for the environment variable names.
+`--silent` keeps npm's startup banner out of stdout so the JSON-RPC stream stays valid. The process logs `stackcard-mcp ready on stdio` to stderr. When `DATABASE_URL` is set and reachable, rules and guard state are shared with the Next.js app through Neon Postgres; without it, or when Postgres is unreachable, the server uses the in-memory `MemoryWebhookStore` for that process only and reports `persistence: "memory"`. See `.env.example` for the environment variable names.
 
 ## Tools and real input schemas
 
@@ -21,15 +21,15 @@ Live Relay v3 `EXACT_OUTPUT` deposit-address quote for funding a virtual card fr
 | Input | Type | Required | Schema / validation | Default |
 |---|---|---|---|---|
 | `sourceChain` | enum string | Yes | `base`, `arbitrum`, `polygon`, `ethereum`, `tron`, `bsc`, `gnosis`, `hyperliquid` | — |
-| `payAddress` | string | Yes | `min 32`, `max 44`; must match Solana base58 address regex; the Vibed `pay_address` from a StackCard payment order | — |
-| `refundTo` | string | Yes | `min 1`, `max 64`; valid non-zero address for the selected chain's VM (EVM `0x…` or TRON `T…`) | — |
+| `payAddress` | string | Yes | `min 32`, `max 44`; must match Solana base58 address regex; must be the Solana USDC `pay_address` returned by `request_bounded_virtual_card` | — |
+| `refundTo` | string | Yes | `min 1`, `max 64`; must be a valid non-zero origin-chain address for the selected chain's VM (EVM `0x…` or TRON `T…`) | — |
 | `payAmountUsd` | number | No | `> 0`, `<= 1,000,000`; rounded to cents | `15.34` |
 
 Returns `ok`, `sourceChain`, `latencyMs`, and `quote` (`requestId`, `depositAddress`, `depositAddressType`, `source`, `destination`, `etaSeconds`, `fees`, `totalImpact`, `swapImpact`, `rate`, `warnings`) on success; failures return `ok: false` with `error`, `code`, `message`, and optional `upstreamStatus` / `retryAfterSeconds`.
 
 ### `request_bounded_virtual_card` — write
 
-Creates a Vibed virtual card payment order and persists bounded guard rules before funds move. If the payment has no `card_id` yet, rules go to `pending_card_guards.payment_id` and are applied on `payment.completed` / `card.issued`; otherwise they are written to the card's `guard_rules`. Returns funding details and the virtual card id only — never raw PAN, expiry, or CVV.
+Creates a Vibed virtual card payment order and persists bounded guard rules before funds move. In sandbox mode it simulates the payment through `POST /sandbox/payments/{id}/pay`, checks the issued card with `GET /cards/{id}`, and calls `POST /sandbox/cards/{id}/activate` when the card is not active yet, so the response carries a real sandbox card id labelled `sandbox: true, livemode: false`. If the payment has no `card_id` yet (live mode), rules go to `pending_card_guards.payment_id` and are applied on `payment.completed` / `card.issued`; otherwise they are written to the card's `guard_rules`. If Postgres is configured but unreachable, the tool falls back to the in-memory store and returns `persistence: "memory"` with `persistenceFallback: true`. Returns funding details and the virtual card id only — never raw PAN, expiry, or CVV.
 
 | Input | Type | Required | Schema / validation | Default |
 |---|---|---|---|---|
@@ -47,11 +47,11 @@ Creates a Vibed virtual card payment order and persists bounded guard rules befo
 
 `microProbeProtection`, `velocityMaxTx`, and `velocityWindowSec` are deliberately **not** accepted fields: passing them returns an explicit forced-on error. Other unknown fields return `Unsupported field: <name>`.
 
-Returns `ok`, `mode`, `cardId` (string or `null` while issuance is pending), `funding` (`paymentId`, `status`, `payAmount`, `payCurrency`, `payNetwork`, `payAddress`, `checkoutUrl`, `solanaPayUrl`, `expiresAt`), and `guard` (`perTxCapUsd`, `dailyCapUsd`, `lifetimeCapUsd`, `allowedMerchants`, `singleMerchantLock`, `microProbeProtection: true`, `microProbeThresholdUsd`, `velocityMaxTx`, `velocityWindowSec`, `appliedToCardId`, `pendingUntilVirtualCardIssued`). If persistence fails after the funding order is created, it returns `error: "persistence_failed"` with a do-not-fund message.
+Returns `ok`, `mode`, `sandbox`, `livemode`, `cardId` (string or `null` while issuance is pending), `persistence` (`"postgres"` or `"memory"`), `funding` (`paymentId`, `status`, `payAmount`, `payCurrency`, `payNetwork`, `payAddress`, `checkoutUrl`, `solanaPayUrl`, `expiresAt`), and `guard` (`perTxCapUsd`, `dailyCapUsd`, `lifetimeCapUsd`, `allowedMerchants`, `singleMerchantLock`, `microProbeProtection: true`, `microProbeThresholdUsd`, `velocityMaxTx`, `velocityWindowSec`, `appliedToCardId`, `pendingUntilVirtualCardIssued`). Failures include a `step` field naming the failed stage (`env`, `vibed_sandbox`, `vibed`, `relay`, or `database`) with secrets redacted. If database persistence fails after the funding order is created, it returns `error: "persistence_failed"`, `step: "database"`, and a do-not-fund message.
 
 ### `get_spend_guard_status` — read-only
 
-Reads a virtual card's stored Spend Guard state. Returns `ok: false`, `error: "virtual_card_not_found"` when no card/rules are stored.
+Reads a virtual card's stored Spend Guard state. Returns `ok: false`, `error: "virtual_card_not_found"` when no card/rules are stored. Success responses include `sandbox`, `livemode`, and `persistence` (`"postgres"` or `"memory"`); database read failures return `step: "database"` with secrets redacted.
 
 | Input | Type | Required | Schema / validation | Default |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ Immediately freezes a virtual card through Vibed, marks it frozen in the store, 
 | `cardId` | string | Yes | `min 1`, `max 128` | — |
 | `idempotencyKey` | string | No | `1–128` chars, letters/numbers/dot/colon/dash/underscore | generated `mcp-freeze-<uuid>` |
 
-Returns `ok`, `cardId`, `frozen: true`, `status`, `idempotencyKey`, and `persisted`.
+Returns `ok`, `cardId`, `frozen: true`, `status`, `idempotencyKey`, `persisted`, `sandbox`, `livemode`, and `persistence`. Upstream failures include a `step` field (`env`, `vibed`, or `vibed_sandbox`) with secrets redacted.
 
 ## Safety constraints
 
@@ -82,7 +82,7 @@ Returns `ok`, `cardId`, `frozen: true`, `status`, `idempotencyKey`, and `persist
 
 ## Environment variable names
 
-Values live in the repository's local `.env` (loaded by `loadLocalEnv()` when the server starts; existing process environment wins) or in the MCP client's `env` block. Never commit real values. See `.env.example` for descriptions.
+Values live in the repository's local `.env.local` and `.env` (loaded by `loadLocalEnv()` when the server starts; existing process environment wins, then `.env.local`, then `.env`) or in the MCP client's `env` block. Never commit real values. See `.env.example` for descriptions.
 
 - `STACKCARD_MCP_MODE` — set to `sandbox` for test mode; omit or use `live` for live mode. `STACKCARD_MODE` is accepted as an alias in `resolveMcpMode`.
 - `VIBED_TEST_API_KEY` — required for sandbox mode.
