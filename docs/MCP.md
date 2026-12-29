@@ -128,19 +128,19 @@ For Claude Code or Cursor, see the project configs on `/mcp` and in the README: 
 
 ## Proof screenshots
 
-All seven proof screenshots are included under `docs/assets/mcp-proof-1.png` through `docs/assets/mcp-proof-7.png`. Every screenshot was inspected: they contain no secrets, emails, or API keys (screenshot 1 shows only the local Claude profile display name, matching the repository owner handle; screenshot 7 contains a public EVM example address).
+All seven proof screenshots are included under `docs/assets/mcp-proof-1.png` through `docs/assets/mcp-proof-7.png`. Every screenshot was inspected: they contain no secrets, emails, or API keys (screenshot 1 shows only the local Claude profile display name, matching the repository owner handle; screenshot 7 contains a public EVM example address). Screenshots 5–7 show fail-closed refusals after a failed card-creation request (`persistence_failed`, no card ID) and an invalid EVM `payAddress`, not successful card-creation, guard-status, freeze, or quote results.
 
-![Claude Desktop plugins menu with stackcard enabled](./assets/mcp-proof-1.png)
+![Claude Desktop plugins menu with the stackcard MCP plugin switched on](./assets/mcp-proof-1.png)
 
 *1. `mcp-proof-1.png` — Claude Desktop plugins menu with the stackcard MCP plugin switched on.*
 
 ![Claude lists the four stackcard tools](./assets/mcp-proof-2.png)
 
-*2. `mcp-proof-2.png` — Claude lists the four StackCard tools and states that card-detail tools never return the full card number, expiry date, or CVV.*
+*2. `mcp-proof-2.png` — Claude lists the four stackcard tools and states that card-detail tools never return the full card number, expiry date, or CVV.*
 
-![Claude refuses a virtual card request with no spending caps](./assets/mcp-proof-3.png)
+![Claude refuses a bounded virtual card request with no spending caps](./assets/mcp-proof-3.png)
 
-*3. `mcp-proof-3.png` — Claude refuses a request for a bounded virtual card with no spending caps and asks for explicit per-transaction cap, daily cap, and allowed merchants.*
+*3. `mcp-proof-3.png` — Claude refuses a bounded virtual card request with no spending caps and asks for explicit per-transaction cap, daily cap, and allowed merchants.*
 
 ![Claude refuses a wildcard merchant allowlist](./assets/mcp-proof-4.png)
 
@@ -148,12 +148,12 @@ All seven proof screenshots are included under `docs/assets/mcp-proof-1.png` thr
 
 ![Claude will not guess a card ID after persistence_failed](./assets/mcp-proof-5.png)
 
-*5. `mcp-proof-5.png` — After `persistence_failed`, Claude will not guess a card ID for `get_spend_guard_status` and warns not to fund the card until caps are shown.*
+*5. `mcp-proof-5.png` — After a `persistence_failed` error, Claude refuses to guess a card ID for `get_spend_guard_status` and warns not to fund the card until caps are shown.*
 
 ![Claude will not freeze or check status without a card ID](./assets/mcp-proof-6.png)
 
-*6. `mcp-proof-6.png` — Without a card ID, Claude will not call `freeze_virtual_card` or `get_spend_guard_status` and confirms nothing has been frozen.*
+*6. `mcp-proof-6.png` — With no card ID, Claude refuses to call `freeze_virtual_card` or `get_spend_guard_status` and confirms nothing has been frozen.*
 
 ![Claude rejects an EVM address as payAddress](./assets/mcp-proof-7.png)
 
-*7. `mcp-proof-7.png` — Claude rejects an EVM address supplied as `payAddress` for `quote_cross_chain_funding`, explains it must be the Solana USDC `pay_address`, and notes the read-only quote default is $15.34.*
+*7. `mcp-proof-7.png` — Claude rejects an EVM address supplied as `payAddress` for `quote_cross_chain_funding`, says it must be the Solana USDC `pay_address`, and notes the read-only quote default is $15.34.*
