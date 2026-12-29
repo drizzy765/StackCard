@@ -10,6 +10,32 @@ StackCard converts off-Solana stablecoins into a funded Solana **virtual card** 
 - **White-label:** Vibed Cards API
 - **Status:** Live on Vercel. Every rendered benchmark value is read from [`benchmarks/latest.json`](./benchmarks/latest.json); the full generated report is [`benchmarks/BENCHMARK_REPORT.md`](./benchmarks/BENCHMARK_REPORT.md), and test counts are written to [`tests.json`](./tests.json) by `npm test`.
 
+## Proof
+
+![Claude Desktop plugins menu with stackcard enabled](docs/assets/mcp-proof-1.png)
+
+*Claude Desktop with the stackcard MCP plugin enabled.*
+
+![Claude refuses a wildcard merchant allowlist](docs/assets/mcp-proof-4.png)
+
+*Claude Desktop refuses `allowedMerchants: ["*"]`; the MCP server requires an explicit merchant allowlist.*
+
+![Claude will not freeze or check status without a card ID](docs/assets/mcp-proof-6.png)
+
+*Without a card ID, Claude will not call `freeze_virtual_card` or `get_spend_guard_status` and confirms nothing has been frozen.*
+
+Live proof pages: [Benchmarks](https://stackcard-one.vercel.app/benchmarks) · [Agents / MCP](https://stackcard-one.vercel.app/mcp). All seven proof screenshots and one-line captions are in [docs/MCP.md](./docs/MCP.md).
+
+## Docs
+
+| Document | What it covers |
+|---|---|
+| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | System flow, main routes, Neon/Postgres tables, and the MCP/guard/webhook lifecycle. |
+| [docs/SPEND_GUARD.md](./docs/SPEND_GUARD.md) | Every Spend Guard rule, trigger, reason code, freeze path, and anti-fraud rationale. |
+| [docs/MCP.md](./docs/MCP.md) | `stackcard-mcp`, the four tools with real input schemas, safety constraints, Windows Claude Desktop setup, and proof screenshots. |
+| [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) | How to rerun Part A and Part B and the exact numbers from `benchmarks/latest.json`. |
+| [docs/SECURITY.md](./docs/SECURITY.md) | Webhook HMAC verification, replay dedup, card-data handling, secret handling, gitleaks scan, and issue reporting. |
+
 ## Architecture
 
 ```mermaid
@@ -233,21 +259,46 @@ Add to `.cursor/mcp.json` (or Cursor Settings → MCP → Add new MCP server) wi
 
 Set `STACKCARD_MCP_MODE=live` (or omit it) only when you intend the agent to create live virtual card funding orders. Keep real API keys in `.env` or your local MCP client environment, never in a committed config file.
 
-## Judge FAQ
+## FAQ
 
-**Why call it a virtual card?**  
-Vibed requires the product to use the term **virtual card**.
+**Is this a real virtual card?**
 
-**Does the user need a Solana wallet?**  
-No. Relay deposit addresses accept a normal source-chain transfer, including CEX withdrawals. Solana USDC users can pay the Vibed `pay_address` directly.
+Yes. StackCard uses the Vibed Cards API white-label virtual card product. Live routes call Vibed `POST /api/v1/payments` to create a virtual card funding order; after Vibed sends a signed `payment.completed` webhook, `handleVibedWebhook` stores the virtual card record and applies any pending guard rules, and Vibed issues/loads the virtual card. `/sandbox` and `/api/sandbox/*` use the test/simulated paths (`VIBED_TEST_API_KEY` or the local in-memory demo), and `STACKCARD_MCP_MODE=sandbox` keeps `stackcard-mcp` on the test key. A real mainnet Solscan transaction hash is still **TBD after real run**.
 
-**Where are the live proofs?**  
-The app is live at https://stackcard-one.vercel.app. Live Relay quotes and anti-fraud benchmark results are at https://stackcard-one.vercel.app/benchmarks and in [`benchmarks/latest.json`](./benchmarks/latest.json) with the generated [`benchmarks/BENCHMARK_REPORT.md`](./benchmarks/BENCHMARK_REPORT.md). Real Postgres counters are exposed at `GET /api/stats`, and tests are recorded in [`tests.json`](./tests.json).
+**Which chains can fund it?**
 
-**What is in this repository?**  
-The Next.js app, Vibed and Relay clients, HMAC webhook verification, Spend Guard anti-fraud engine, Drizzle/Neon persistence, reproducible benchmark suite, zero-trust MCP server, and tests.
+Eight source chains through Relay `EXACT_OUTPUT` deposit quotes — Base, Arbitrum, Polygon, Ethereum, TRON, BNB Smart Chain (BSC), Gnosis, and Hyperliquid — plus Solana USDC direct to Vibed's `pay_address`. The verified origin tokens in `SOURCE_CHAINS` (`src/lib/relay/client.ts`) are USDC on Base, Arbitrum, Polygon, Ethereum, Gnosis, and Hyperliquid, and USDT on TRON and BNB Smart Chain. In [`benchmarks/latest.json`](./benchmarks/latest.json), `chains_verified` is `8` of `chains_total: 8` and `quote_samples_ok` is `24` of `quote_samples_attempted: 24`.
 
-**Is this published?**  
-Yes — live at https://stackcard-one.vercel.app and open source at https://github.com/drizzy765/StackCard.
+**What happens when fraud is detected?**
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md), [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md), and [BENCHMARKS.md](./BENCHMARKS.md).
+On an approved `card.transaction` webhook, `evaluateSpendGuard` (`src/lib/guard/engine.ts`) returns `action: "freeze"` with reason codes. `handleVibedWebhook` calls Vibed `POST /api/v1/cards/{id}/freeze` with idempotency key `freeze-${event.id}`, marks the stored virtual card frozen, writes `freeze_audit_logs`, and returns `frozen: true`. In Part B of [`benchmarks/latest.json`](./benchmarks/latest.json), `fraud_auto_freeze_rate_percent` is `100` with `freeze_calls_total: 600`, while `benign_false_freeze_rate_percent` is `0`. Full rules are in [docs/SPEND_GUARD.md](./docs/SPEND_GUARD.md).
+
+**Does the AI agent ever see the card number?**
+
+No. `stackcard-mcp` tool responses never include the full card number, expiry, or CVV: `request_bounded_virtual_card` returns `cardId` (or `null` while pending) plus funding and guard details, `get_spend_guard_status` returns caps, rules, audit verdicts, and freezes, and `freeze_virtual_card` returns the id/status. The MCP tools never call Vibed's reveal endpoint. The human cardholder's `/card` page also has an explicit on-demand reveal endpoint; see [docs/SECURITY.md](./docs/SECURITY.md) for exactly what it returns.
+
+**What does it cost?**
+
+Vibed's card issue and top-up pricing is live from Vibed `GET /api/v1/pricing` through StackCard `GET /api/pricing` and rendered on `/` and `/fund` (60-second cache with stale fallback); docs do not hardcode Vibed's live prices. The standard virtual card enforces a $10 first-load minimum (`STANDARD_FIRST_LOAD_MIN_USD = 10` in `src/lib/pricing-rules.ts`). Relay bridge fees measured in [`benchmarks/latest.json`](./benchmarks/latest.json) for a $15.34 Solana USDC quote range from `0.1694`% (Base) to `15.3596`% (TRON), and `/fund` shows each chain's exact fee and live quote.
+
+**How is the webhook protected?**
+
+`POST /api/webhooks/vibed` verifies HMAC-SHA256 of the raw body with `VIBED_WEBHOOK_SECRET` against `X-Vibed-Signature` using `timingSafeEqual` (`verifyVibedSignature`); missing or invalid signatures return HTTP 401 `invalid_signature` and a rejected audit row and never reach the guard. Event ids are deduplicated through the unique `webhook_events.event_id` and an atomic `markProcessed` claim; duplicate deliveries return `duplicate: true` without a second freeze, and freeze calls use idempotency key `freeze-${event.id}`. [`benchmarks/latest.json`](./benchmarks/latest.json) measured `spoofed_signature_rejection_percent: 100` and `replay_deduplication_percent: 100`.
+
+**Can I try it without money (sandbox)?**
+
+Yes. `/sandbox` calls `POST /api/sandbox/demo`, a local in-memory Spend Guard demo that reports "Sandbox run · simulated locally · no live keys · no funds moved." The `/api/sandbox/*` routes require `VIBED_TEST_API_KEY` and reject keys from the wrong mode, and `stackcard-mcp` supports `STACKCARD_MCP_MODE=sandbox`. Environment variable names are listed in `.env.example` and [docs/MCP.md](./docs/MCP.md).
+
+**How was it tested?**
+
+`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 224`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+
+**How do I use it from Claude?**
+
+Run `stackcard-mcp` with `npm run --silent mcp`. In Claude Code add a project `.mcp.json` (or `claude mcp add stackcard -- npm run --silent mcp`); in Claude Desktop on Windows use `%APPDATA%\Claude\claude_desktop_config.json` with the config in [docs/MCP.md](./docs/MCP.md) and set `STACKCARD_MCP_MODE=sandbox`. Keep key values in `.env` or your local client config and never commit them. The four tools and proof screenshots are documented in [docs/MCP.md](./docs/MCP.md).
+
+**Do I need a Solana wallet?**
+
+No. Relay deposit addresses accept a normal source-chain transfer, including CEX withdrawals, and Solana USDC users can pay the Vibed `pay_address` directly. Every Relay deposit quote requires a valid non-zero origin-chain refund address (`refundTo`) (`src/lib/addresses.ts`, `src/lib/relay/client.ts`).
+
+See the detailed docs above: [ARCHITECTURE](./docs/ARCHITECTURE.md), [SPEND_GUARD](./docs/SPEND_GUARD.md), [MCP](./docs/MCP.md), [BENCHMARKS](./docs/BENCHMARKS.md), and [SECURITY](./docs/SECURITY.md). Root planning files [ARCHITECTURE.md](./ARCHITECTURE.md), [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md), and [BENCHMARKS.md](./BENCHMARKS.md) remain for historical context.
