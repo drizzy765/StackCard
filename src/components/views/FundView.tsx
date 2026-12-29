@@ -22,7 +22,6 @@ import {
   FUNDING_CHAIN_OPTIONS,
   HIGH_FEE_WARNING_PERCENT,
   findFundingChainOption,
-  liveQuoteFeePercent,
   type FundingChainId,
 } from "@/lib/funding-chains";
 import {
@@ -464,23 +463,10 @@ export function FundView() {
             </span>
             <div className="chain-grid" role="group" aria-label="Origin chain and token">
               {FUNDING_CHAIN_OPTIONS.map((entry) => {
-                const liveQuote =
-                  !entry.isDirect && quote && quote.source.id === entry.id ? quote : null;
-                const displayedFeePercent = liveQuote
-                  ? liveQuoteFeePercent(liveQuote)
-                  : entry.feePercent;
-                const displayedFeeLabel =
-                  displayedFeePercent === null ? null : `${displayedFeePercent}%`;
-                const displayedAmount = liveQuote
-                  ? `${liveQuote.source.amount.formatted} ${liveQuote.source.token.symbol}`
-                  : entry.sourceAmountLabel;
-                const displayedSource = liveQuote ? "live Relay quote" : entry.sourceLabel;
                 const feeWarning =
-                  displayedFeePercent !== null &&
-                  displayedFeePercent > HIGH_FEE_WARNING_PERCENT;
-                const warningLine = feeWarning
-                  ? `${liveQuote ? liveQuote.source.name : entry.name} route costs ${displayedFeeLabel} in bridge fees`
-                  : null;
+                  entry.feePercent !== null &&
+                  entry.feePercent > HIGH_FEE_WARNING_PERCENT;
+                const warningLine = entry.warningLine;
                 return (
                   <button
                     key={entry.id}
@@ -510,10 +496,10 @@ export function FundView() {
                       ) : (
                         <>
                           <span className="chain-option-meta mono">
-                            {`Fee ${displayedFeeLabel ?? "—"} · Amount ${displayedAmount ?? "—"}`}
+                            {entry.feeEstimateLabel ?? "—"}
                           </span>
                           <span className="chain-option-source mono">
-                            {`Source: ${displayedSource}`}
+                            {`Source: ${entry.sourceLabel}`}
                           </span>
                         </>
                       )}

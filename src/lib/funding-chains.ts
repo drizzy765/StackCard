@@ -1,6 +1,6 @@
 import type { AddressVm } from "@/lib/addresses";
 import type { QuoteResponse } from "@/lib/api-types";
-import { chainsByFee, recommendedChainIds } from "@/lib/benchmarks-view";
+import { chainsByFee, partA, recommendedChainIds } from "@/lib/benchmarks-view";
 import {
   SOURCE_CHAINS,
   isSourceChainId,
@@ -18,9 +18,7 @@ export type FundingChainOption = {
   vm: AddressVm | null;
   feePercent: number | null;
   feeLabel: string | null;
-  sourceAmountLabel: string | null;
-  sourceAmountFormatted: string | null;
-  sourceAmountSymbol: string | null;
+  feeEstimateLabel: string | null;
   etaSeconds: number | null;
   recommended: boolean;
   feeWarning: boolean;
@@ -33,12 +31,14 @@ const CHAIN_VISUALS: Record<SourceChainId, { monogram: string; note: string }> =
   base: { monogram: "B", note: "Low-fee L2" },
   arbitrum: { monogram: "A", note: "Low-fee L2" },
   polygon: { monogram: "P", note: "PoS" },
-  bsc: { monogram: "BN", note: "BNB Smart Chain" },
+  bsc: { monogram: "BN", note: "BSC" },
   gnosis: { monogram: "G", note: "EVM" },
   ethereum: { monogram: "E", note: "L1" },
   hyperliquid: { monogram: "H", note: "HYPE EVM" },
   tron: { monogram: "T", note: "TRC-20" },
 };
+
+const BENCHMARK_QUOTE_AMOUNT_LABEL = `$${partA.request.amount_usd.toFixed(2)}`;
 
 /** Warning threshold for expensive routes, applied to the effective fee percent. */
 export const HIGH_FEE_WARNING_PERCENT = 4;
@@ -61,9 +61,7 @@ function buildRelayChainOptions(): FundingChainOption[] {
       vm: sourceChain.vm,
       feePercent,
       feeLabel,
-      sourceAmountLabel: `${benchmarkChain.source_amount.formatted} ${benchmarkChain.source_amount.symbol}`,
-      sourceAmountFormatted: benchmarkChain.source_amount.formatted,
-      sourceAmountSymbol: benchmarkChain.source_amount.symbol,
+      feeEstimateLabel: `Est. fee ${feePercent.toFixed(2)}% on a ${BENCHMARK_QUOTE_AMOUNT_LABEL} quote`,
       etaSeconds: benchmarkChain.eta_seconds,
       recommended: recommendedChainIds.has(sourceChain.id),
       feeWarning: warning,
@@ -88,9 +86,7 @@ export const FUNDING_CHAIN_OPTIONS: FundingChainOption[] = [
     vm: null,
     feePercent: null,
     feeLabel: null,
-    sourceAmountLabel: null,
-    sourceAmountFormatted: null,
-    sourceAmountSymbol: null,
+    feeEstimateLabel: null,
     etaSeconds: null,
     recommended: false,
     feeWarning: false,

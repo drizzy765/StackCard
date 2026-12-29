@@ -22,6 +22,8 @@ function stripMarkup(html: string): string {
     .trim();
 }
 
+const QUOTE_AMOUNT_LABEL = `$${latest.part_a.request.amount_usd.toFixed(2)}`;
+
 describe("/fund 8-chain picker with benchmark costs", () => {
   it("uses every benchmark chain id plus Solana direct, sorted cheapest first", () => {
     const optionIds = FUNDING_CHAIN_OPTIONS.map((option) => option.id);
@@ -39,9 +41,10 @@ describe("/fund 8-chain picker with benchmark costs", () => {
         (chain) => chain.chain === option.id,
       )!;
       expect(option.feeLabel).toBe(`${benchmarkChain.effective_bridge_fee_percent}%`);
-      expect(option.sourceAmountLabel).toBe(
-        `${benchmarkChain.source_amount.formatted} ${benchmarkChain.source_amount.symbol}`,
+      expect(option.feeEstimateLabel).toBe(
+        `Est. fee ${benchmarkChain.effective_bridge_fee_percent.toFixed(2)}% on a ${QUOTE_AMOUNT_LABEL} quote`,
       );
+      expect("sourceAmountLabel" in option).toBe(false);
       expect(option.feeWarning).toBe(
         benchmarkChain.effective_bridge_fee_percent > HIGH_FEE_WARNING_PERCENT,
       );
@@ -68,9 +71,10 @@ describe("/fund 8-chain picker with benchmark costs", () => {
       expect(option.vm).not.toBe("tvm");
     }
     expect(relayOptions.find((option) => option.id === "tron")?.vm).toBe("tvm");
+    expect(relayOptions.find((option) => option.id === "bsc")?.note).toBe("BSC");
   });
 
-  it("renders every chain tile and JSON fee/source amount, Recommended badges, and TRON warning", () => {
+  it("renders fee estimates, Recommended badges, and TRON warning without fixed source amounts", () => {
     const html = renderToStaticMarkup(
       createElement(SessionProvider, null, createElement(FundView)),
     );
@@ -86,11 +90,14 @@ describe("/fund 8-chain picker with benchmark costs", () => {
     expect(renderedIds[0]).toBe("base");
 
     for (const chain of latest.part_a.chains) {
-      expect(text).toContain(`${chain.effective_bridge_fee_percent}%`);
       expect(text).toContain(
+        `Est. fee ${chain.effective_bridge_fee_percent.toFixed(2)}% on a ${QUOTE_AMOUNT_LABEL} quote`,
+      );
+      expect(text).not.toContain(
         `${chain.source_amount.formatted} ${chain.source_amount.symbol}`,
       );
     }
+    expect(text).not.toContain("Amount ");
     expect(text).toContain(
       `TRON route costs ${latest.part_a.chains.find((chain) => chain.chain === "tron")!.effective_bridge_fee_percent}% in bridge fees`,
     );
@@ -100,6 +107,12 @@ describe("/fund 8-chain picker with benchmark costs", () => {
     const nextTileStart = html.indexOf('data-chain-id="polygon"', baseTileStart);
     expect(html.slice(baseTileStart, nextTileStart)).toContain("Recommended");
     expect(html).toContain("Source: benchmarks/latest.json");
+
+    const bscTileStart = html.indexOf('data-chain-id="bsc"');
+    const nextBscTileStart = html.indexOf('data-chain-id="gnosis"', bscTileStart);
+    const bscTile = stripMarkup(html.slice(bscTileStart, nextBscTileStart));
+    expect(bscTile).toContain("BNB Smart Chain · USDT");
+    expect(bscTile).not.toContain("BNB Smart Chain BNB Smart Chain");
 
     expect(text).toContain("Reference (auto-generated)");
     expect(text).toContain("What happens if…");

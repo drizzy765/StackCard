@@ -18,9 +18,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 const SITE_URL = "https://stackcard-one.vercel.app";
-const SITE_TITLE = "StackCard — Fund a Solana virtual card from any chain";
+const SITE_TITLE = "StackCard — The Solana virtual card that freezes itself.";
 const SITE_DESCRIPTION =
-  "StackCard funds a zero-KYC Solana virtual card from Base, Arbitrum, Polygon, Ethereum, TRON, BNB, Gnosis, or Hyperliquid with live Relay quotes and a signed-webhook Spend Guard that auto-freezes the virtual card on runaway spend.";
+  "Fund a Solana virtual card from 8 chains in one transfer. It freezes automatically on card-testing charges, unknown merchants, rapid bursts or overspending.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

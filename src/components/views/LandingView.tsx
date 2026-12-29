@@ -7,7 +7,7 @@ import { landingVerifiedStats } from "@/lib/benchmarks-view";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
 import { formatUsd } from "@/lib/display";
 import { standardFirstLoadLabel } from "@/lib/pricing-rules";
-import { HERO_PROOF_STATS, SAMPLE_AUDIT_ROWS, relayEtaLabel } from "@/lib/site-stats";
+import { HERO_PROOF_STATS, SAMPLE_AUDIT_ROWS, landingLiveStats, relayEtaLabel } from "@/lib/site-stats";
 import { VirtualCard } from "@/components/VirtualCard";
 import {
   IconArrowRight,
@@ -33,6 +33,7 @@ export function LandingView() {
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricingLoading, setPricingLoading] = useState(true);
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [demoOpen, setDemoOpen] = useState(false);
 
   const loadPricing = useCallback(() => {
     setPricingLoading(true);
@@ -69,15 +70,18 @@ export function LandingView() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!demoOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDemoOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [demoOpen]);
+
   const online: PricingTier | null = pricing?.tiers.online ?? null;
   const standard: PricingTier | null = pricing?.tiers.standard ?? null;
-  const liveStatItems = stats
-    ? [
-        { key: "cardsIssued", label: "Virtual cards issued", value: stats.cardsIssued },
-        { key: "webhookEvents", label: "Webhook events", value: stats.webhookEvents },
-        { key: "autoFreezes", label: "Auto-freezes", value: stats.autoFreezes },
-      ].filter((item) => item.value > 0)
-    : [];
+  const liveStatItems = stats ? landingLiveStats(stats) : [];
 
   return (
     <div className="landing">
@@ -88,19 +92,25 @@ export function LandingView() {
             Solana USDC settlement · Vibed virtual cards
           </span>
           <h1 className="hero-title">
-            Fund a Solana virtual card{" "}
-            <span className="gold-accent">from any chain.</span>
+            The Solana virtual card that{" "}
+            <span className="gold-accent">freezes itself.</span>
           </h1>
           <p className="hero-sub">
-            Send USDC or USDT from your chain. Relay routes exact Solana USDC into a one-time
-            Vibed payment address, then issues a no-KYC virtual card with a signed-webhook
-            Spend Guard that auto-freezes runaway spend.
+            Fund it from 8 chains in one transfer, and it freezes automatically on card-testing
+            charges, unknown merchants, rapid bursts or overspending.
           </p>
           <div className="hero-actions">
             <Link href="/fund" className="btn btn-gold btn-lg">
               Issue Virtual Card
               <IconArrowRight width={16} height={16} />
             </Link>
+            <button
+              type="button"
+              className="btn btn-outline btn-lg"
+              onClick={() => setDemoOpen(true)}
+            >
+              Watch the 50s demo
+            </button>
             <Link href="/sandbox" className="btn btn-ghost btn-lg">
               Try Zero-Cost Sandbox
             </Link>
@@ -408,6 +418,47 @@ export function LandingView() {
           </Link>
         </div>
       </section>
+
+      <div
+        className={`modal-backdrop${demoOpen ? "" : " hidden"}`}
+        hidden={!demoOpen}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setDemoOpen(false);
+        }}
+      >
+        <div
+          className="modal demo-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo-video-title"
+        >
+          <div className="modal-head">
+            <div>
+              <span className="section-kicker">Demo</span>
+              <h2 id="demo-video-title" className="modal-title">
+                Watch the 50s demo
+              </h2>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => setDemoOpen(false)}
+              aria-label="Close demo video"
+            >
+              Close
+            </button>
+          </div>
+          <video
+            className="demo-video"
+            controls
+            preload="none"
+            playsInline
+            src="/stackcard-ad.mp4"
+          >
+            Your browser does not support the video tag.
+          </video>
+        </div>
+      </div>
     </div>
   );
 }

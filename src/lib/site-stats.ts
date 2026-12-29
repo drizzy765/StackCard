@@ -1,5 +1,6 @@
 import latest from "../../benchmarks/latest.json";
 import tests from "../../tests.json";
+import type { StatsResponse } from "@/lib/api-types";
 
 const relayEtas = [
   ...new Set(
@@ -26,10 +27,37 @@ export const HERO_PROOF_STATS = [
   },
   {
     label: "Automated tests",
-    value: `${tests.count} tests passing · ${tests.command} · ${tests.date}`,
-    source: "tests.json",
+    value: `${tests.count} tests`,
+    source: `tests.json · ${tests.date}`,
   },
 ];
+
+export type LandingLiveStat = {
+  key: "sandboxVisitors" | "cardsIssued" | "autoFreezes";
+  label: string;
+  value: number;
+};
+
+/** Only show honest live counters above zero. */
+export function landingLiveStats(stats: StatsResponse): LandingLiveStat[] {
+  return [
+    {
+      key: "sandboxVisitors" as const,
+      label: "People who tried the sandbox",
+      value: stats.sandboxVisitors,
+    },
+    {
+      key: "cardsIssued" as const,
+      label: "Virtual cards issued",
+      value: stats.cardsIssued,
+    },
+    {
+      key: "autoFreezes" as const,
+      label: "Auto-freezes",
+      value: stats.autoFreezes,
+    },
+  ].filter((item) => item.value > 0);
+}
 
 export const SAMPLE_AUDIT_ROWS = [
   {

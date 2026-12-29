@@ -33,7 +33,7 @@ Flow notes (from code):
 | `/fund` | Page | Pick one of 8 source chains or Solana direct, create the Vibed payment order, request the Relay quote, validate the refund address, and show payment/quote details. |
 | `/card` | Page | Look up a virtual card, inspect balance/status, freeze/unfreeze, wallet code, 3DS codes, and cardholder on-demand reveal. |
 | `/guard` | Page | Edit Spend Guard rules for an owned virtual card, see active anti-fraud rules, and inspect signed webhook/guard audit verdicts. |
-| `/sandbox` | Page | Simulated local Spend Guard run via `POST /api/sandbox/demo`; no live keys and no funds moved. |
+| `/sandbox` | Page | Simulated local Spend Guard scenarios (`overage`, `micro_probe`, `merchant_drift`, `velocity_burst`) via `POST /api/sandbox/demo`; no live keys and no funds moved. |
 | `/benchmarks` | Page | Renders measured Part A (live Relay quotes) and Part B (1,000-case fraud/webhook harness) values from `benchmarks/latest.json`. |
 | `/mcp` | Page | Explains `stackcard-mcp`, the four MCP tools, safety constraints, and copyable client configs. |
 
@@ -49,13 +49,13 @@ Core API routes backing those pages:
 | `POST /api/cards/[id]/freeze`, `/unfreeze`, `/reveal`, `/codes`, `/wallet-code`, `/transactions` | Virtual card controls and cardholder details from Vibed. |
 | `POST /api/webhooks/vibed` | Signed Vibed webhook receiver; HMAC verification, dedup, guard engine, freeze. |
 | `GET /api/guard/audit` | Signed webhook/guard audit log for the owning client. |
-| `GET /api/health`, `GET /api/stats` | Configuration/DB health and Postgres `COUNT`-only site stats. |
+| `GET /api/health`, `GET /api/stats` | Configuration/DB health and Postgres `COUNT`-only site stats: live virtual cards issued, live auto-freezes, and anonymous sandbox visitors. Webhook events and unpaid orders are not counted. |
 | `GET /api/bridge-status`, `GET /api/telemetry` | Relay deposit status and public telemetry. |
-| `/api/sandbox/*` | Sandbox mirrors of card/payment/guard routes using the Vibed test key (or local memory). |
+| `/api/sandbox/*` | Sandbox mirrors of card/payment/guard routes using the Vibed test key (or local memory). `POST /api/sandbox/demo` accepts an optional `scenario` (`overage` default, `micro_probe`, `merchant_drift`, `velocity_burst`), returns 400 for unknown names, and evaluates the real Spend Guard engine on fixed timestamps. |
 
 ## Persistence: Neon Postgres tables
 
-Schema: `src/lib/db/schema.ts`. Idempotent migrations: `drizzle/0000_init.sql`, `drizzle/0001_guard_audit.sql`, `drizzle/0002_runtime_persistence.sql`, `drizzle/0003_antifraud_rules.sql`; apply with `npm run db:migrate` when `DATABASE_URL` is set. When `DATABASE_URL` is unset, `createWebhookStore()` falls back to `MemoryWebhookStore` (`src/lib/webhooks/store.ts`).
+Schema: `src/lib/db/schema.ts`. Idempotent migrations: `drizzle/0000_init.sql`, `drizzle/0001_guard_audit.sql`, `drizzle/0002_runtime_persistence.sql`, `drizzle/0003_antifraud_rules.sql`, `drizzle/0004_sandbox_visitors.sql`; apply with `npm run db:migrate` when `DATABASE_URL` is set. When `DATABASE_URL` is unset, `createWebhookStore()` falls back to `MemoryWebhookStore` (`src/lib/webhooks/store.ts`).
 
 | Table | Role | Key columns / constraints |
 |---|---|---|
@@ -70,6 +70,7 @@ Schema: `src/lib/db/schema.ts`. Idempotent migrations: `drizzle/0000_init.sql`, 
 | `card_otps` | 3DS OTP codes from `card.otp` | `vibed_card_id`, `code`, `kind`, `received_at`; unique `(vibed_card_id, received_at)`. |
 | `webhook_audit_logs` | Webhook + guard decision audit | `audit_id` unique, `event_id`, `event_type`, `card_id`, `livemode`, `signature_valid`, `hmac_verify_ms`, `guard_decision_ms`, `decision`, `reasons`, `charge_usd`, `merchant`, `category`, `http_status`, `received_at`. |
 | `telemetry_events` | Public bridge-to-Solana telemetry | `source_chain`, `amount_usd`, `solana_tx_signature`, `created_at`. |
+| `sandbox_visitors` | Anonymous sandbox usage counter | `visitor_hash` primary key (SHA-256 hash of a random first-party cookie id), `created_at`. Never stores IP addresses. |
 
 No table stores a full card number, expiry, or CVV. See [SECURITY.md](./SECURITY.md) for card-data handling and webhook protections.
 
