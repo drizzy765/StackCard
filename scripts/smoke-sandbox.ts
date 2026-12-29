@@ -342,8 +342,13 @@ async function main(): Promise<number> {
       const firstStep = record(steps[0]);
       const depositAddressObj = record(firstStep.depositAddress);
       const depositAddress = str(depositAddressObj.address);
+      const depositAddressType = str(depositAddressObj.type);
       const errorRecord = record(quoteRecord);
-      const verified = quoteResult.ok && Boolean(depositAddress) && currencyOut.amount !== undefined;
+      const verified =
+        quoteResult.ok &&
+        Boolean(depositAddress) &&
+        depositAddressType === "strict" &&
+        currencyOut.amount !== undefined;
 
       const entry: Record<string, unknown> = {
         chain: chainId,
@@ -357,7 +362,7 @@ async function main(): Promise<number> {
         refund_to: payload.refundTo,
         user: payload.user,
         deposit_address: depositAddress,
-        deposit_address_type: str(depositAddressObj.type),
+        deposit_address_type: depositAddressType,
         send_amount_base_units: str(currencyIn.amount),
         send_amount_formatted: str(currencyIn.amountFormatted),
         send_amount_usd: str(currencyIn.amountUsd),

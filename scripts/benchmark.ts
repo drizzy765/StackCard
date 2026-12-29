@@ -7,6 +7,7 @@ import {
   SOURCE_CHAINS,
   buildExactOutputDepositQuote,
   extractDepositAddress,
+  extractDepositAddressType,
   type RelayQuoteResponse,
   type SourceChainId,
 } from "../src/lib/relay/client";
@@ -460,6 +461,14 @@ async function runPartA(): Promise<PartAResult> {
       const metrics = parseRelayQuoteMetrics(json, chain.currencySymbol);
       if (!metrics.deposit_address) {
         row.error = row.error ?? { code: "missing_deposit_address" };
+        continue;
+      }
+      const depositAddressType = extractDepositAddressType(json as RelayQuoteResponse);
+      if (depositAddressType !== "strict") {
+        row.error = row.error ?? {
+          code: "non_strict_deposit_address",
+          deposit_address_type: depositAddressType,
+        };
         continue;
       }
 

@@ -17,7 +17,7 @@ const NAV_LINKS = [
 
 const SITE_URL = "https://stackcard-one.vercel.app";
 const SHARE_TEXT =
-  "Fund a Solana virtual card from any chain — Spend Guard auto-freezes card-testing and runaway spend. @stackcard";
+  "Fund a Solana virtual card from any chain — Spend Guard auto-freezes card-testing and runaway spend.";
 const GITHUB_URL = "https://github.com/drizzy765/StackCard";
 
 function Chrome({ children }: { children: ReactNode }) {

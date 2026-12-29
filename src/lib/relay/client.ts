@@ -112,6 +112,7 @@ export type ExactOutputDepositQuoteRequest = {
   recipient: string;
   useDepositAddress: true;
   refundTo: string;
+  strict: true;
 };
 
 export type BuildQuoteInput = {
@@ -198,6 +199,7 @@ export function buildExactOutputDepositQuote(
     recipient: input.recipient,
     useDepositAddress: true,
     refundTo,
+    strict: true,
   };
   validateExactOutputDepositQuote(payload);
   return payload;
@@ -211,6 +213,9 @@ export function validateExactOutputDepositQuote(
   }
   if (payload.useDepositAddress !== true) {
     throw new Error("Relay quote must set useDepositAddress: true");
+  }
+  if (payload.strict !== true) {
+    throw new Error("Relay quote must set strict: true for EXACT_OUTPUT deposit addresses");
   }
   if (payload.destinationChainId !== SOLANA_CHAIN_ID) {
     throw new Error("Relay destination must be Solana");
@@ -348,9 +353,6 @@ export function extractDepositAddress(quote: RelayQuoteResponse): string | null 
   for (const step of quote.steps ?? []) {
     if (step.depositAddress?.address) {
       return step.depositAddress.address;
-    }
-    if (step.data?.to) {
-      return step.data.to;
     }
   }
   return null;
