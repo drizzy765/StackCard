@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -8,12 +8,14 @@ import {
   getSpendGuardStatus,
   quoteCrossChainFunding,
   requestBoundedVirtualCard,
+  resetMcpRuntimeStore,
   validateBoundedCardRequest,
+  type McpVibedClient,
 } from "@/mcp/server";
 import { MemoryWebhookStore, resetRuntimeWebhookStore } from "@/lib/webhooks/store";
 import type { GuardRules } from "@/lib/guard/engine";
 import type { RelayQuoteResponse } from "@/lib/relay/client";
-import type { VibedClient, VibedPayment } from "@/lib/vibed/client";
+import type { VibedCard, VibedPayment } from "@/lib/vibed/client";
 
 const PAY_ADDRESS = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const REFUND_BASE = "0x1111111111111111111111111111111111111111";
@@ -70,30 +72,83 @@ const QUOTE_FIXTURE: RelayQuoteResponse = {
   warnings: [],
 };
 
+const SANDBOX_CREATED_PAYMENT: VibedPayment & Record<string, unknown> = {
+  ...PAYMENT_FIXTURE,
+  id: "pay_sandbox_1",
+  status: "waiting",
+  card_id: null,
+  pay_address: "SANDBOX-no-real-address",
+  pay_amount: 15.34,
+  livemode: false,
+};
+
+const SANDBOX_CARD_ID = "card_test_online_1";
+
 function createMockVibed(
   payment: VibedPayment & Record<string, unknown> = PAYMENT_FIXTURE,
+  options: {
+    simulated?: Partial<VibedPayment & Record<string, unknown>>;
+    card?: Partial<VibedCard>;
+  } = {},
 ) {
+  const simulatedPayment = {
+    ...payment,
+    status: "completed",
+    card_id: payment.card_id ?? SANDBOX_CARD_ID,
+    livemode: false,
+    ...options.simulated,
+  } as VibedPayment & Record<string, unknown>;
   const createPayment = vi.fn(async (): Promise<VibedPayment> => payment);
+  const paySandboxPayment = vi.fn(async (): Promise<VibedPayment> => simulatedPayment);
+  const getCard = vi.fn(
+    async (cardId: string): Promise<VibedCard> => ({
+      id: cardId,
+      status: "active",
+      frozen: false,
+      livemode: false,
+      ...options.card,
+    }),
+  );
+  const activateSandboxCard = vi.fn(
+    async (cardId: string): Promise<VibedCard> => ({
+      id: cardId,
+      status: "active",
+      frozen: false,
+      livemode: false,
+    }),
+  );
   const freezeCard = vi.fn(
     async (cardId: string): Promise<{ id: string; status: string }> => ({
       id: cardId,
       status: "frozen",
     }),
   );
-  const client = { createPayment, freezeCard } as unknown as Pick<
-    VibedClient,
-    "createPayment" | "freezeCard"
-  >;
+  const client: McpVibedClient = {
+    createPayment,
+    paySandboxPayment,
+    getCard,
+    activateSandboxCard,
+    freezeCard,
+  };
   return {
     client,
     createPayment,
+    paySandboxPayment,
+    getCard,
+    activateSandboxCard,
     freezeCard,
   };
 }
 
 beforeEach(() => {
   resetRuntimeWebhookStore();
+  resetMcpRuntimeStore();
   vi.clearAllMocks();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetMcpRuntimeStore();
 });
 
 describe("stackcard-mcp zero-trust validation", () => {
@@ -171,9 +226,12 @@ describe("request_bounded_virtual_card", () => {
     expect(result.ok).toBe(true);
     expect(result.cardId).toBe("pp_bounded_card_1");
     expect(result.mode).toBe("sandbox");
+    expect(result.sandbox).toBe(true);
+    expect(result.livemode).toBe(false);
+    expect(result.persistence).toBe("memory");
     expect(result.funding).toEqual({
       paymentId: "pay_bounded_1",
-      status: "waiting",
+      status: "completed",
       payAmount: 15.34,
       payCurrency: "USDC",
       payNetwork: "solana",
@@ -214,6 +272,12 @@ describe("request_bounded_virtual_card", () => {
       },
       "mcp-bounded-virtual-card-fixed-id",
     );
+    expect(vibed.paySandboxPayment).toHaveBeenCalledWith(
+      "pay_bounded_1",
+      "sandbox-pay-pay_bounded_1",
+    );
+    expect(vibed.getCard).toHaveBeenCalledWith("pp_bounded_card_1");
+    expect(vibed.activateSandboxCard).not.toHaveBeenCalled();
 
     const card = await store.getCard("pp_bounded_card_1");
     expect(card?.rules).toMatchObject({
@@ -227,7 +291,7 @@ describe("request_bounded_virtual_card", () => {
     });
     expect(await store.getPaymentIntentByVibedId("pay_bounded_1")).toMatchObject({
       idempotencyKey: "mcp-bounded-virtual-card-fixed-id",
-      status: "waiting",
+      status: "completed",
     });
   });
 
@@ -281,7 +345,7 @@ describe("request_bounded_virtual_card", () => {
         });
       }),
       freezeCard: vi.fn(),
-    };
+    } as unknown as McpVibedClient;
     const result = await requestBoundedVirtualCard(VALID_REQUEST, {
       store,
       createVibedClient: () => failing,
@@ -291,6 +355,7 @@ describe("request_bounded_virtual_card", () => {
       error: "vibed_create_payment_failed",
       code: "unauthorized",
       upstreamStatus: 401,
+      step: "vibed",
     });
   });
 });
@@ -345,6 +410,23 @@ describe("quote_cross_chain_funding", () => {
       { createRelayClient: () => ({ quoteExactOutputDeposit }) },
     );
     expect(zeroRefund).toMatchObject({ ok: false, error: "invalid_request" });
+    expect((zeroRefund.message as string)).toMatch(/origin-chain/i);
+    expect(quoteExactOutputDeposit).not.toHaveBeenCalled();
+  });
+
+  it("explains that payAddress must be the Solana USDC pay_address from a bounded card request", async () => {
+    const quoteExactOutputDeposit = vi.fn();
+    const result = await quoteCrossChainFunding(
+      {
+        sourceChain: "base",
+        payAddress: REFUND_BASE,
+        refundTo: REFUND_BASE,
+      },
+      { createRelayClient: () => ({ quoteExactOutputDeposit }) },
+    );
+    expect(result).toMatchObject({ ok: false, error: "invalid_request" });
+    expect(result.message as string).toMatch(/request_bounded_virtual_card/);
+    expect(result.message as string).toMatch(/Solana USDC pay_address/i);
     expect(quoteExactOutputDeposit).not.toHaveBeenCalled();
   });
 
@@ -502,7 +584,7 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
           status: 409,
         });
       }),
-    };
+    } as unknown as McpVibedClient;
     const result = await freezeVirtualCard(
       { cardId: "pp_freeze_2" },
       { store, createVibedClient: () => failing },
@@ -514,6 +596,276 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
       upstreamStatus: 409,
     });
     expect((await store.getCard("pp_freeze_2"))?.frozen).toBe(false);
+  });
+});
+
+describe("sandbox end-to-end path and memory fallback", () => {
+  const SANDBOX_REQUEST = {
+    perTxCapUsd: 5,
+    dailyCapUsd: 20,
+    lifetimeCapUsd: 20,
+    amountUsd: 5,
+    allowedMerchants: ["DeepSeek"],
+  };
+
+  it("creates a sandbox card via pay simulation, reports guard status, and freezes it", async () => {
+    const store = new MemoryWebhookStore();
+    const vibed = createMockVibed(SANDBOX_CREATED_PAYMENT);
+
+    const created = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
+      store,
+      mode: "sandbox",
+      newId: () => "sandbox-e2e-id",
+      createVibedClient: () => vibed.client,
+    });
+    expect(created).toMatchObject({
+      ok: true,
+      mode: "sandbox",
+      sandbox: true,
+      livemode: false,
+      cardId: SANDBOX_CARD_ID,
+      persistence: "memory",
+      funding: {
+        paymentId: "pay_sandbox_1",
+        status: "completed",
+        payAmount: 15.34,
+        payCurrency: "USDC",
+        payNetwork: "solana",
+        payAddress: "SANDBOX-no-real-address",
+      },
+      guard: {
+        perTxCapUsd: 5,
+        dailyCapUsd: 20,
+        lifetimeCapUsd: 20,
+        allowedMerchants: ["DeepSeek"],
+        microProbeProtection: true,
+        microProbeThresholdUsd: 2,
+        velocityMaxTx: 3,
+        velocityWindowSec: 60,
+        appliedToCardId: SANDBOX_CARD_ID,
+        pendingUntilVirtualCardIssued: false,
+      },
+    });
+    expect(vibed.paySandboxPayment).toHaveBeenCalledWith(
+      "pay_sandbox_1",
+      "sandbox-pay-pay_sandbox_1",
+    );
+    expect(vibed.getCard).toHaveBeenCalledWith(SANDBOX_CARD_ID);
+    expect(vibed.activateSandboxCard).not.toHaveBeenCalled();
+
+    const status = await getSpendGuardStatus(
+      { cardId: SANDBOX_CARD_ID },
+      { store, mode: "sandbox", now: () => T0 },
+    );
+    expect(status).toMatchObject({
+      ok: true,
+      sandbox: true,
+      livemode: false,
+      persistence: "memory",
+      cardId: SANDBOX_CARD_ID,
+      frozen: false,
+      remainingCaps: {
+        perTransactionUsd: 5,
+        dailyUsd: 20,
+        lifetimeUsd: 20,
+      },
+    });
+    expect(status.antiFraudRules).toMatchObject({
+      microProbeProtection: true,
+      microProbeThresholdUsd: 2,
+      singleMerchantLock: null,
+      velocityMaxTx: 3,
+      velocityWindowSec: 60,
+    });
+
+    const frozen = await freezeVirtualCard(
+      { cardId: SANDBOX_CARD_ID },
+      {
+        store,
+        mode: "sandbox",
+        now: () => T0,
+        newId: () => "sandbox-freeze-id",
+        createVibedClient: () => vibed.client,
+      },
+    );
+    expect(frozen).toMatchObject({
+      ok: true,
+      sandbox: true,
+      livemode: false,
+      persistence: "memory",
+      cardId: SANDBOX_CARD_ID,
+      frozen: true,
+      status: "frozen",
+      idempotencyKey: "mcp-freeze-sandbox-freeze-id",
+      persisted: true,
+    });
+    expect(vibed.freezeCard).toHaveBeenCalledWith(
+      SANDBOX_CARD_ID,
+      "mcp-freeze-sandbox-freeze-id",
+    );
+
+    const afterFreeze = await getSpendGuardStatus(
+      { cardId: SANDBOX_CARD_ID },
+      { store, mode: "sandbox", now: () => T0 },
+    );
+    expect(afterFreeze.ok).toBe(true);
+    expect(afterFreeze.frozen).toBe(true);
+    expect(afterFreeze.recentFreezes as unknown[]).toHaveLength(1);
+    expect(afterFreeze.recentAuditVerdicts as unknown[]).toHaveLength(1);
+  });
+
+  it("activates a sandbox card when Vibed reports activation pending", async () => {
+    const store = new MemoryWebhookStore();
+    const vibed = createMockVibed(SANDBOX_CREATED_PAYMENT, {
+      card: { status: "pending", activation_pending: true },
+    });
+
+    const created = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
+      store,
+      mode: "sandbox",
+      newId: () => "sandbox-activate-id",
+      createVibedClient: () => vibed.client,
+    });
+    expect(created).toMatchObject({
+      ok: true,
+      cardId: SANDBOX_CARD_ID,
+      sandbox: true,
+      livemode: false,
+    });
+    expect(vibed.activateSandboxCard).toHaveBeenCalledWith(
+      SANDBOX_CARD_ID,
+      `sandbox-activate-${SANDBOX_CARD_ID}`,
+    );
+  });
+
+  it("falls back to the in-memory store with persistence: memory when Postgres is unreachable", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@127.0.0.1:5432/unreachable");
+    const checkDatabase = vi.fn(async () => false);
+    const vibed = createMockVibed(SANDBOX_CREATED_PAYMENT);
+
+    const created = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
+      mode: "sandbox",
+      newId: () => "fallback-id",
+      checkDatabase,
+      createVibedClient: () => vibed.client,
+    });
+    expect(created).toMatchObject({
+      ok: true,
+      cardId: SANDBOX_CARD_ID,
+      sandbox: true,
+      livemode: false,
+      persistence: "memory",
+      persistenceFallback: true,
+    });
+    expect(JSON.stringify(created)).not.toContain("postgres://");
+    expect(checkDatabase).toHaveBeenCalledTimes(1);
+
+    const status = await getSpendGuardStatus(
+      { cardId: SANDBOX_CARD_ID },
+      { mode: "sandbox", now: () => T0, checkDatabase },
+    );
+    expect(status).toMatchObject({
+      ok: true,
+      cardId: SANDBOX_CARD_ID,
+      frozen: false,
+      persistence: "memory",
+      persistenceFallback: true,
+    });
+    expect(checkDatabase).toHaveBeenCalledTimes(1);
+
+    const frozen = await freezeVirtualCard(
+      { cardId: SANDBOX_CARD_ID },
+      {
+        mode: "sandbox",
+        now: () => T0,
+        newId: () => "fallback-freeze-id",
+        checkDatabase,
+        createVibedClient: () => vibed.client,
+      },
+    );
+    expect(frozen).toMatchObject({
+      ok: true,
+      cardId: SANDBOX_CARD_ID,
+      frozen: true,
+      persisted: true,
+      persistence: "memory",
+      persistenceFallback: true,
+    });
+
+    const afterFreeze = await getSpendGuardStatus(
+      { cardId: SANDBOX_CARD_ID },
+      { mode: "sandbox", now: () => T0, checkDatabase },
+    );
+    expect(afterFreeze.frozen).toBe(true);
+  });
+
+  it("reports the env step when the sandbox API key is missing", async () => {
+    vi.stubEnv("VIBED_TEST_API_KEY", "");
+    vi.stubEnv("VIBED_API_KEY", "");
+    const store = new MemoryWebhookStore();
+    const result = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
+      store,
+      mode: "sandbox",
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "vibed_config_error",
+      step: "env",
+    });
+    expect(result.message as string).toMatch(/VIBED_TEST_API_KEY/);
+  });
+
+  it("reports the Vibed sandbox step and redacts secrets on pay failures", async () => {
+    const secret = "vbd_test_supersecret_value_123";
+    vi.stubEnv("VIBED_TEST_API_KEY", secret);
+    const store = new MemoryWebhookStore();
+    const vibed = createMockVibed(SANDBOX_CREATED_PAYMENT);
+    vibed.paySandboxPayment.mockRejectedValueOnce(
+      Object.assign(new Error(`sandbox pay failed with ${secret}`), {
+        code: "upstream_error",
+        status: 502,
+      }),
+    );
+    const result = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
+      store,
+      mode: "sandbox",
+      createVibedClient: () => vibed.client,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "vibed_sandbox_pay_failed",
+      step: "vibed_sandbox",
+      code: "upstream_error",
+      upstreamStatus: 502,
+    });
+    expect(result.message as string).toContain("[redacted]");
+    expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it("reports the database step and redacts connection strings on persistence failures", async () => {
+    const store = new MemoryWebhookStore();
+    vi.spyOn(store, "upsertPaymentIntent").mockRejectedValueOnce(
+      new Error(
+        "connect failed for postgres://user:supersecret@db.example/neondb",
+      ),
+    );
+    const vibed = createMockVibed(SANDBOX_CREATED_PAYMENT);
+    const result = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
+      store,
+      mode: "sandbox",
+      createVibedClient: () => vibed.client,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "persistence_failed",
+      step: "database",
+      databaseOperation: "upsert_payment_intent",
+    });
+    expect(result.message as string).toMatch(
+      /Database persistence failed at upsert_payment_intent/,
+    );
+    expect(JSON.stringify(result)).not.toContain("supersecret");
+    expect(JSON.stringify(result)).not.toContain("postgres://");
   });
 });
 

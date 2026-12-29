@@ -37,7 +37,7 @@ No full virtual card numbers or CVVs are stored in Neon or returned by `stackcar
 - `RELAY_API_KEY` is read server-side and sent only in the `x-api-key` request header from `RelayClient` (`src/lib/relay/client.ts`); it is required for live Relay quotes and is never returned to the browser.
 - `VIBED_WEBHOOK_SECRET` is read server-side by `getWebhookSecret()` (`src/lib/runtime.ts`).
 - `DATABASE_URL` is read server-side by `src/lib/db/index.ts` and `src/lib/webhooks/store.ts`. With no `DATABASE_URL`, the app uses the in-memory store fallback.
-- The standalone MCP/benchmark scripts load local `.env` through `loadLocalEnv()` (`src/lib/server-env.ts`); existing process environment variables win and values are never logged, returned by tools, or written into benchmark reports. `npm run benchmark` reports credential status only as configuration booleans/skip reasons.
+- The standalone MCP/benchmark scripts load local `.env.local` and `.env` through `loadLocalEnv()` (`src/lib/server-env.ts`); existing process environment variables win, then `.env.local`, then `.env`, and values are never logged, returned by tools, or written into benchmark reports. `npm run benchmark` reports credential status only as configuration booleans/skip reasons.
 - Client configs documented in the README/`docs/MCP.md` contain environment variable **names** only; keep real keys in local `.env` or a local MCP client config that is not committed.
 
 ## Gitleaks git-history scan

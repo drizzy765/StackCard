@@ -7,6 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { isValidNonZeroAddressForVm } from "@/lib/addresses";
+import { checkDatabaseConnection } from "@/lib/db";
 import {
   DEFAULT_MICRO_PROBE_THRESHOLD_USD,
   DEFAULT_VELOCITY_MAX_TX,
@@ -29,7 +30,11 @@ import {
   type VibedMode,
   type VibedPayment,
 } from "@/lib/vibed/client";
-import { getRuntimeWebhookStore, type WebhookStore } from "@/lib/webhooks/store";
+import {
+  MemoryWebhookStore,
+  PostgresWebhookStore,
+  type WebhookStore,
+} from "@/lib/webhooks/store";
 import type { SourceChainId } from "@/lib/api-types";
 
 export const SUPPORTED_SOURCE_CHAINS: SourceChainId[] = [
@@ -55,14 +60,140 @@ const E164_RE = /^\+[1-9]\d{7,14}$/;
 const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]+$/;
 
+export type McpVibedClient = Pick<
+  VibedClient,
+  "createPayment" | "freezeCard" | "paySandboxPayment" | "activateSandboxCard" | "getCard"
+>;
+
 export type McpDependencies = {
   store?: WebhookStore;
   mode?: VibedMode;
   now?: () => number;
   newId?: () => string;
   createRelayClient?: () => Pick<RelayClient, "quoteExactOutputDeposit">;
-  createVibedClient?: (mode: VibedMode) => Pick<VibedClient, "createPayment" | "freezeCard">;
+  createVibedClient?: (mode: VibedMode) => McpVibedClient;
+  /** Connectivity probe for Postgres fallback; defaults to checkDatabaseConnection. */
+  checkDatabase?: () => Promise<boolean>;
 };
+
+export type McpStoreResolution = {
+  store: WebhookStore;
+  persistence: "postgres" | "memory";
+  fallbackFromPostgres: boolean;
+};
+
+const DATABASE_PROBE_TIMEOUT_MS = 5000;
+
+const mcpGlobal = globalThis as typeof globalThis & {
+  __stackcardMcpStore?: { key: string; resolution: McpStoreResolution };
+};
+
+/** Test helper: clear the cached MCP store resolution. */
+export function resetMcpRuntimeStore(): void {
+  delete mcpGlobal.__stackcardMcpStore;
+}
+
+async function databaseReachable(deps: McpDependencies): Promise<boolean> {
+  const check = deps.checkDatabase ?? checkDatabaseConnection;
+  try {
+    return await Promise.race([
+      check(),
+      new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), DATABASE_PROBE_TIMEOUT_MS);
+        if (typeof timer === "object" && "unref" in timer) {
+          timer.unref();
+        }
+      }),
+    ]);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the store for MCP tools. When DATABASE_URL is configured but
+ * unreachable, fall back to a process-local in-memory store instead of failing
+ * the tool call, and report `persistence: "memory"` in the response.
+ */
+export async function resolveMcpStore(
+  deps: McpDependencies = {},
+): Promise<McpStoreResolution> {
+  if (deps.store) {
+    return {
+      store: deps.store,
+      persistence: deps.store instanceof MemoryWebhookStore ? "memory" : "postgres",
+      fallbackFromPostgres: false,
+    };
+  }
+  const url = process.env.DATABASE_URL?.trim() ?? "";
+  const key = url ? `postgres:${url}` : "memory";
+  const cached = mcpGlobal.__stackcardMcpStore;
+  if (cached && cached.key === key) {
+    return cached.resolution;
+  }
+
+  let resolution: McpStoreResolution;
+  if (!url) {
+    resolution = {
+      store: new MemoryWebhookStore(),
+      persistence: "memory",
+      fallbackFromPostgres: false,
+    };
+  } else if (await databaseReachable(deps)) {
+    resolution = {
+      store: new PostgresWebhookStore(url),
+      persistence: "postgres",
+      fallbackFromPostgres: false,
+    };
+  } else {
+    resolution = {
+      store: new MemoryWebhookStore(),
+      persistence: "memory",
+      fallbackFromPostgres: true,
+    };
+  }
+  mcpGlobal.__stackcardMcpStore = { key, resolution };
+  return resolution;
+}
+
+function persistenceFields(resolution: McpStoreResolution): Record<string, unknown> {
+  return {
+    persistence: resolution.persistence,
+    ...(resolution.fallbackFromPostgres
+      ? {
+          persistenceFallback: true,
+          persistenceNote:
+            "Postgres was configured but unreachable; using the in-memory store for this process.",
+        }
+      : {}),
+  };
+}
+
+function modeLabels(mode: VibedMode): Record<string, unknown> {
+  return { sandbox: mode === "sandbox", livemode: mode === "live" };
+}
+
+function redactSecrets(message: string): string {
+  let output = message;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value !== "string" || value.length < 4) continue;
+    if (/(KEY|SECRET|TOKEN|PASSWORD|PASS|DATABASE_URL|URL)/i.test(key)) {
+      output = output.split(value).join("[redacted]");
+    }
+  }
+  output = output.replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-database-url]");
+  return output.length > 300 ? `${output.slice(0, 297)}...` : output;
+}
+
+function safeErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return redactSecrets(error.message);
+  }
+  if (typeof error === "string" && error) {
+    return redactSecrets(error);
+  }
+  return "Unknown error";
+}
 
 export type BoundedCardRequest = {
   amountUsd: number;
@@ -412,19 +543,23 @@ export function validateQuoteFundingRequest(
   if (typeof input.payAddress !== "string" || !SOLANA_ADDRESS_RE.test(input.payAddress.trim())) {
     return {
       ok: false,
-      error: "payAddress must be a valid Solana USDC pay_address from a StackCard payment order.",
+      error:
+        "payAddress must be the Solana USDC pay_address returned by request_bounded_virtual_card (a valid Solana address).",
     };
   }
   const payAddress = input.payAddress.trim();
 
   if (typeof input.refundTo !== "string") {
-    return { ok: false, error: "refundTo is required for deposit-address quotes." };
+    return {
+      ok: false,
+      error: "refundTo is required and must be a valid origin-chain address.",
+    };
   }
   const refundTo = input.refundTo.trim();
   if (!isValidNonZeroAddressForVm(chain.vm, refundTo)) {
     return {
       ok: false,
-      error: `refundTo must be a valid non-zero ${chain.name} address.`,
+      error: `refundTo must be a valid non-zero ${chain.name} origin-chain address.`,
     };
   }
 
@@ -525,16 +660,21 @@ export function buildBoundedGuardRules(request: BoundedCardRequest): GuardRules 
   };
 }
 
-function mapUpstreamError(prefix: string, error: unknown): Record<string, unknown> {
+function mapUpstreamError(
+  prefix: string,
+  error: unknown,
+  step: "env" | "vibed" | "vibed_sandbox" | "relay",
+): Record<string, unknown> {
   const err = isPlainRecord(error) ? error : {};
   const message =
     typeof err.message === "string" && err.message
-      ? err.message
+      ? redactSecrets(err.message)
       : "Upstream request failed.";
   const code = typeof err.code === "string" && err.code ? err.code : prefix;
   return {
     ok: false,
     error: prefix,
+    step,
     code,
     message,
     ...(typeof err.status === "number" ? { upstreamStatus: err.status } : {}),
@@ -558,7 +698,7 @@ export async function quoteCrossChainFunding(
   try {
     client = deps.createRelayClient ? deps.createRelayClient() : new RelayClient();
   } catch (error) {
-    return mapUpstreamError("relay_config_error", error);
+    return mapUpstreamError("relay_config_error", error, "env");
   }
 
   const startedAt = performance.now();
@@ -571,7 +711,7 @@ export async function quoteCrossChainFunding(
       refundTo: request.refundTo,
     });
   } catch (error) {
-    return mapUpstreamError("relay_quote_failed", error);
+    return mapUpstreamError("relay_quote_failed", error, "relay");
   }
   const latencyMs = roundMs(performance.now() - startedAt);
 
@@ -611,14 +751,15 @@ export async function requestBoundedVirtualCard(
   const newId = deps.newId ?? (() => randomUUID());
   const idempotencyKey =
     request.idempotencyKey ?? `mcp-bounded-virtual-card-${newId()}`;
+  const upstreamStep = mode === "sandbox" ? "vibed_sandbox" : "vibed";
 
-  let client: Pick<VibedClient, "createPayment" | "freezeCard">;
+  let client: McpVibedClient;
   try {
     client = deps.createVibedClient
       ? deps.createVibedClient(mode)
       : createVibedClient(mode);
   } catch (error) {
-    return mapUpstreamError("vibed_config_error", error);
+    return mapUpstreamError("vibed_config_error", error, "env");
   }
 
   let payment: VibedPayment;
@@ -632,7 +773,7 @@ export async function requestBoundedVirtualCard(
     };
     payment = await client.createPayment(payload, idempotencyKey);
   } catch (error) {
-    return mapUpstreamError("vibed_create_payment_failed", error);
+    return mapUpstreamError("vibed_create_payment_failed", error, upstreamStep);
   }
 
   const paymentId = safeString(payment?.id);
@@ -640,12 +781,72 @@ export async function requestBoundedVirtualCard(
     return {
       ok: false,
       error: "vibed_invalid_response",
+      step: upstreamStep,
       message: "Vibed did not return a payment id for the virtual card funding order.",
     };
   }
-  const cardId = safeString(payment.card_id);
+
+  let finalPayment: VibedPayment = payment;
+  let cardId = safeString(payment.card_id);
+
+  if (mode === "sandbox") {
+    let simulated: VibedPayment;
+    try {
+      simulated = await client.paySandboxPayment(
+        paymentId,
+        `sandbox-pay-${paymentId}`,
+      );
+    } catch (error) {
+      return mapUpstreamError("vibed_sandbox_pay_failed", error, "vibed_sandbox");
+    }
+    finalPayment = { ...payment, ...simulated };
+    cardId = safeString(finalPayment.card_id);
+    if (!cardId) {
+      return {
+        ok: false,
+        error: "vibed_sandbox_no_card_id",
+        step: "vibed_sandbox",
+        message:
+          "Vibed sandbox simulated payment completed but did not return a virtual card id.",
+      };
+    }
+
+    let card;
+    try {
+      card = await client.getCard(cardId);
+    } catch (error) {
+      return mapUpstreamError(
+        "vibed_sandbox_card_lookup_failed",
+        error,
+        "vibed_sandbox",
+      );
+    }
+    const needsActivation =
+      card?.activation_pending === true ||
+      (typeof card?.status === "string" && card.status !== "active");
+    if (needsActivation) {
+      try {
+        const activated = await client.activateSandboxCard(
+          cardId,
+          `sandbox-activate-${cardId}`,
+        );
+        if (activated && typeof activated.status === "string") {
+          card = { ...card, ...activated };
+        }
+      } catch (error) {
+        return mapUpstreamError(
+          "vibed_sandbox_activate_failed",
+          error,
+          "vibed_sandbox",
+        );
+      }
+    }
+  }
+
   const rules = buildBoundedGuardRules(request);
-  const store = deps.store ?? getRuntimeWebhookStore();
+  const resolution = await resolveMcpStore(deps);
+  const store = resolution.store;
+  let persistenceOperation = "upsert_payment_intent";
 
   try {
     await store.upsertPaymentIntent({
@@ -653,16 +854,18 @@ export async function requestBoundedVirtualCard(
       vibedPaymentId: paymentId,
       mode,
       cardType: request.cardType,
-      amountUsd: safeNumber(payment.amount_usd) ?? request.amountUsd,
-      payAmount: safeNumber(payment.pay_amount),
-      payAddress: safeString(payment.pay_address),
-      status: safeString(payment.status) ?? "waiting",
-      expiresAt: safeString(payment.expires_at),
+      amountUsd: safeNumber(finalPayment.amount_usd) ?? request.amountUsd,
+      payAmount: safeNumber(finalPayment.pay_amount),
+      payAddress: safeString(finalPayment.pay_address),
+      status: safeString(finalPayment.status) ?? "waiting",
+      expiresAt: safeString(finalPayment.expires_at),
       clientRef: request.clientRef,
       email: null,
     });
     if (cardId) {
+      persistenceOperation = "set_guard_rules";
       await store.setRules(cardId, rules);
+      persistenceOperation = "upsert_card_record";
       await store.upsertCardRecord({
         vibedCardId: cardId,
         mode,
@@ -670,31 +873,43 @@ export async function requestBoundedVirtualCard(
         status: "active",
       });
     } else {
+      persistenceOperation = "set_pending_guard_rules";
       await store.setPendingGuardRules(paymentId, rules);
     }
-  } catch {
+  } catch (error) {
     return {
       ok: false,
       error: "persistence_failed",
-      message:
-        "The funding order was created but Spend Guard rules could not be persisted; do not fund until resolved.",
+      step: "database",
+      databaseOperation: persistenceOperation,
+      message: `Database persistence failed at ${persistenceOperation}: ${safeErrorMessage(error)}. Do not fund until resolved.`,
     };
   }
+
+  const livemode =
+    mode === "sandbox"
+      ? false
+      : typeof finalPayment.livemode === "boolean"
+        ? finalPayment.livemode
+        : true;
 
   return {
     ok: true,
     mode,
+    ...modeLabels(mode),
+    livemode,
     cardId,
+    ...persistenceFields(resolution),
     funding: {
       paymentId,
-      status: safeString(payment.status) ?? "unknown",
-      payAmount: safeNumber(payment.pay_amount),
-      payCurrency: safeString(payment.pay_currency),
-      payNetwork: safeString(payment.pay_network),
-      payAddress: safeString(payment.pay_address),
-      checkoutUrl: safeString(payment.checkout_url),
-      solanaPayUrl: safeString(payment.solana_pay_url),
-      expiresAt: safeString(payment.expires_at),
+      status: safeString(finalPayment.status) ?? "unknown",
+      payAmount: safeNumber(finalPayment.pay_amount),
+      payCurrency: safeString(finalPayment.pay_currency),
+      payNetwork: safeString(finalPayment.pay_network),
+      payAddress: safeString(finalPayment.pay_address),
+      checkoutUrl: safeString(finalPayment.checkout_url),
+      solanaPayUrl: safeString(finalPayment.solana_pay_url),
+      expiresAt: safeString(finalPayment.expires_at),
     },
     guard: {
       perTxCapUsd: request.perTxCapUsd,
@@ -721,14 +936,28 @@ export async function getSpendGuardStatus(
     return { ok: false, error: "invalid_request", message: validated.error };
   }
   const { cardId, auditLimit } = validated.value;
-  const store = deps.store ?? getRuntimeWebhookStore();
+  const mode = deps.mode ?? resolveMcpMode();
+  const resolution = await resolveMcpStore(deps);
+  const store = resolution.store;
   const now = deps.now ?? (() => Date.now());
 
-  const card = await store.getCard(cardId);
+  let card: Awaited<ReturnType<WebhookStore["getCard"]>>;
+  try {
+    card = await store.getCard(cardId);
+  } catch (error) {
+    return {
+      ok: false,
+      error: "database_read_failed",
+      step: "database",
+      databaseOperation: "get_card",
+      message: `Database read failed at get_card: ${safeErrorMessage(error)}`,
+    };
+  }
   if (!card) {
     return {
       ok: false,
       error: "virtual_card_not_found",
+      ...persistenceFields(resolution),
       message: `No Spend Guard rules are stored for virtual card ${cardId}.`,
     };
   }
@@ -743,14 +972,28 @@ export async function getSpendGuardStatus(
     (timestamp) => timestamp >= windowStart && timestamp <= nowMs,
   ).length;
 
-  const [auditEntries, freezeEntries] = await Promise.all([
-    store.listAudit({ cardId, limit: auditLimit }),
-    store.listFreezeAudit(cardId),
-  ]);
+  let auditEntries: Awaited<ReturnType<WebhookStore["listAudit"]>>;
+  let freezeEntries: Awaited<ReturnType<WebhookStore["listFreezeAudit"]>>;
+  try {
+    [auditEntries, freezeEntries] = await Promise.all([
+      store.listAudit({ cardId, limit: auditLimit }),
+      store.listFreezeAudit(cardId),
+    ]);
+  } catch (error) {
+    return {
+      ok: false,
+      error: "database_read_failed",
+      step: "database",
+      databaseOperation: "list_audit",
+      message: `Database read failed at list_audit: ${safeErrorMessage(error)}`,
+    };
+  }
 
   return {
     ok: true,
+    ...modeLabels(mode),
     cardId,
+    ...persistenceFields(resolution),
     frozen: card.frozen,
     remainingCaps: {
       perTransactionUsd: rules.singleChargeLimitUsd,
@@ -814,25 +1057,31 @@ export async function freezeVirtualCard(
   const idempotencyKey =
     validated.value.idempotencyKey ?? `mcp-freeze-${newId()}`;
 
-  let client: Pick<VibedClient, "createPayment" | "freezeCard">;
+  let client: McpVibedClient;
   try {
     client = deps.createVibedClient
       ? deps.createVibedClient(mode)
       : createVibedClient(mode);
   } catch (error) {
-    return mapUpstreamError("vibed_config_error", error);
+    return mapUpstreamError("vibed_config_error", error, "env");
   }
 
   let upstream: { id: string; status: string };
   try {
     upstream = await client.freezeCard(cardId, idempotencyKey);
   } catch (error) {
-    return mapUpstreamError("vibed_freeze_failed", error);
+    return mapUpstreamError(
+      "vibed_freeze_failed",
+      error,
+      mode === "sandbox" ? "vibed_sandbox" : "vibed",
+    );
   }
 
-  const store = deps.store ?? getRuntimeWebhookStore();
+  const resolution = await resolveMcpStore(deps);
+  const store = resolution.store;
   const createdAt = new Date(now()).toISOString();
   let persisted = true;
+  let persistenceError: string | null = null;
   try {
     await store.setFrozen(cardId, true);
     const card = await store.getCard(cardId);
@@ -861,17 +1110,21 @@ export async function freezeVirtualCard(
       category: null,
       httpStatus: 200,
     });
-  } catch {
+  } catch (error) {
     persisted = false;
+    persistenceError = safeErrorMessage(error);
   }
 
   return {
     ok: true,
+    ...modeLabels(mode),
     cardId,
+    ...persistenceFields(resolution),
     frozen: true,
     status: safeString(upstream?.status) ?? "frozen",
     idempotencyKey,
     persisted,
+    ...(persistenceError ? { persistenceError: `Database persistence failed at freeze: ${persistenceError}` } : {}),
   };
 }
 
@@ -896,12 +1149,16 @@ const quoteInputSchema = z
       .string()
       .min(32)
       .max(44)
-      .describe("Solana USDC pay_address from the StackCard virtual card funding order."),
+      .describe(
+        "Solana USDC pay_address returned by request_bounded_virtual_card for the funding order.",
+      ),
     refundTo: z
       .string()
       .min(1)
       .max(64)
-      .describe("Valid non-zero origin-chain refund address for the deposit-address quote."),
+      .describe(
+        "Valid non-zero origin-chain (sourceChain) address that receives the refund.",
+      ),
     payAmountUsd: z
       .number()
       .positive()
@@ -1016,7 +1273,7 @@ export function createStackcardMcpServer(deps: McpDependencies = {}): McpServer 
     {
       title: "Quote cross-chain virtual card funding",
       description:
-        "Get a live Relay v3 EXACT_OUTPUT quote to fund a StackCard virtual card with Solana USDC from Base, Arbitrum, Polygon, Ethereum, TRON, BNB, Gnosis, or Hyperliquid. Read-only; Relay credentials stay server-side and valid non-zero refundTo is required.",
+        "Get a live Relay v3 EXACT_OUTPUT quote to fund a StackCard virtual card with Solana USDC from Base, Arbitrum, Polygon, Ethereum, TRON, BNB, Gnosis, or Hyperliquid. payAddress must be the Solana USDC pay_address returned by request_bounded_virtual_card, and refundTo must be a valid non-zero origin-chain address for the selected sourceChain. Read-only; Relay credentials stay server-side.",
       inputSchema: quoteInputSchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -1028,7 +1285,7 @@ export function createStackcardMcpServer(deps: McpDependencies = {}): McpServer 
     {
       title: "Request a bounded virtual card",
       description:
-        "Request a new bounded StackCard virtual card. Requires explicit perTxCapUsd, dailyCapUsd, and allowedMerchants (unrestricted requests are rejected), forces micro-probe protection on, and forces the velocity burst breaker on. Returns funding deposit details and the virtual card id only; never returns raw card number, expiry, or CVV.",
+        "Request a new bounded StackCard virtual card. Requires explicit perTxCapUsd, dailyCapUsd, and allowedMerchants (unrestricted requests are rejected), forces micro-probe protection on, and forces the velocity burst breaker on. In sandbox mode the payment is simulated through Vibed's sandbox endpoints so the response includes a sandbox virtual card id labelled livemode:false. Returns funding deposit details and the virtual card id only; never returns raw card number, expiry, or CVV.",
       inputSchema: boundedCardInputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

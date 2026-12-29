@@ -78,7 +78,7 @@ Solana USDC direct skips Relay and pays `pay_address` itself.
 
 ## Benchmark verification rules
 
-Rule constants: **5 attack / ≥3 hits / 5 control / 0 hits**.
+Spend Guard defaults (`DEFAULT_GUARD_RULES` in `src/lib/guard/rules.ts`): micro-probe threshold **$2.00**, velocity **3 tx / 60s**, per-transaction cap **$25**, daily cap **$50**, lifetime cap **$200**. `request_bounded_virtual_card` requires explicit per-transaction and daily caps and forces micro-probe and velocity protection on.
 
 Reproduce the measured results:
 
@@ -315,7 +315,7 @@ Yes. `/sandbox` calls `POST /api/sandbox/demo`, a local in-memory Spend Guard de
 
 **How was it tested?**
 
-`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 233`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 244`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 
 **How do I use it from Claude?**
 

@@ -294,6 +294,34 @@ export class VibedClient {
     );
   }
 
+  async paySandboxPayment(
+    paymentId: string,
+    idempotencyKey: string,
+  ): Promise<VibedPayment> {
+    if (this.mode !== "sandbox") {
+      throw new Error("Sandbox simulation endpoints require vbd_test_ mode");
+    }
+    return this.post<VibedPayment>(
+      `/sandbox/payments/${encodeURIComponent(paymentId)}/pay`,
+      {},
+      idempotencyKey,
+    );
+  }
+
+  async activateSandboxCard(
+    cardId: string,
+    idempotencyKey: string,
+  ): Promise<VibedCard> {
+    if (this.mode !== "sandbox") {
+      throw new Error("Sandbox simulation endpoints require vbd_test_ mode");
+    }
+    return this.post<VibedCard>(
+      `/sandbox/cards/${encodeURIComponent(cardId)}/activate`,
+      {},
+      idempotencyKey,
+    );
+  }
+
   private async request<T>(
     method: "GET" | "POST",
     path: string,
