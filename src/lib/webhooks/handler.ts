@@ -82,7 +82,12 @@ function defaultsForLoadedAmount(amountUsd: number | undefined) {
     return DEFAULT_GUARD_RULES;
   }
   const cap = Math.round(amountUsd * 100) / 100;
-  return { ...DEFAULT_GUARD_RULES, cumulativeCapUsd: cap, singleChargeLimitUsd: cap, dailyCapUsd: cap };
+  return {
+    ...DEFAULT_GUARD_RULES,
+    cumulativeCapUsd: Math.max(DEFAULT_GUARD_RULES.cumulativeCapUsd, cap),
+    singleChargeLimitUsd: cap,
+    dailyCapUsd: cap,
+  };
 }
 
 export async function applyCardGuardRules(
@@ -92,7 +97,11 @@ export async function applyCardGuardRules(
   amountUsd?: number,
 ): Promise<void> {
   const pending = paymentId ? await store.getPendingGuardRules(paymentId) : null;
-  await store.setRulesIfMissing(cardId, pending ?? defaultsForLoadedAmount(amountUsd));
+  const loadedAmountKnown = typeof amountUsd === "number" && Number.isFinite(amountUsd) && amountUsd > 0;
+  await store.applyIssuedRules(cardId, pending ?? defaultsForLoadedAmount(amountUsd), {
+    isDefault: pending === null,
+    replaceDefault: pending !== null || loadedAmountKnown,
+  });
   if (pending && paymentId) await store.deletePendingGuardRules(paymentId);
 }
 
@@ -355,15 +364,15 @@ export async function handleVibedWebhook(
           : null;
       const cardTypeRaw = event.data.card_type ?? paymentObject?.card_type;
       const paymentId = readPaymentId(event.data);
-      const intent = paymentId ? await input.store.getPaymentIntentByVibedId(paymentId) : null;
-      await input.store.upsertCardRecord({
-        vibedCardId: cardId,
-        mode: event.livemode === false ? "sandbox" : "live",
-        cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
-        status: "active",
-        clientRef: intent?.clientRef ?? undefined,
-      });
       try {
+        const intent = paymentId ? await input.store.getPaymentIntentByVibedId(paymentId) : null;
+        await input.store.upsertCardRecord({
+          vibedCardId: cardId,
+          mode: event.livemode === false ? "sandbox" : "live",
+          cardType: typeof cardTypeRaw === "string" ? cardTypeRaw : "unknown",
+          status: "active",
+          clientRef: intent?.clientRef ?? undefined,
+        });
         await applyCardGuardRules(input.store, paymentId, cardId, intent?.amountUsd ?? readPaymentAmount(event.data));
       } catch {
         await input.store.releaseProcessed(event.id);
@@ -374,17 +383,17 @@ export async function handleVibedWebhook(
   } else if (event.type === "card.issued") {
     if (cardId) {
       const paymentId = readPaymentId(event.data);
-      const intent = paymentId ? await input.store.getPaymentIntentByVibedId(paymentId) : null;
-      await input.store.upsertCardRecord({
-        vibedCardId: cardId,
-        mode: event.livemode === false ? "sandbox" : "live",
-        cardType:
-          typeof event.data.card_type === "string" ? event.data.card_type : "unknown",
-        status:
-          typeof event.data.status === "string" ? event.data.status : "active",
-        clientRef: intent?.clientRef ?? undefined,
-      });
       try {
+        const intent = paymentId ? await input.store.getPaymentIntentByVibedId(paymentId) : null;
+        await input.store.upsertCardRecord({
+          vibedCardId: cardId,
+          mode: event.livemode === false ? "sandbox" : "live",
+          cardType:
+            typeof event.data.card_type === "string" ? event.data.card_type : "unknown",
+          status:
+            typeof event.data.status === "string" ? event.data.status : "active",
+          clientRef: intent?.clientRef ?? undefined,
+        });
         await applyCardGuardRules(input.store, paymentId, cardId, intent?.amountUsd ?? readPaymentAmount(event.data));
       } catch {
         await input.store.releaseProcessed(event.id);

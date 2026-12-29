@@ -188,6 +188,23 @@ describe("anti-fraud detector 2: single-merchant lock", () => {
       merchant: "DeepSeek*API",
     });
     expect(shortPrefix.reasons).toContain("merchant_not_allowed");
+
+    const hAndM = evaluateSpendGuard({
+      rules: { ...BASE_RULES, merchantAllowlist: ["H&M"], singleMerchantLock: "H&M" },
+      priorCumulativeSpendUsd: 0,
+      chargeUsd: 5,
+      merchant: "H&M",
+    });
+    expect(hAndM.action).toBe("allow");
+    expect(hAndM.reasons).toEqual([]);
+
+    const unicodeName = evaluateSpendGuard({
+      rules: { ...BASE_RULES, merchantAllowlist: ["東京商店"] },
+      priorCumulativeSpendUsd: 0,
+      chargeUsd: 5,
+      merchant: "東京商店",
+    });
+    expect(unicodeName.action).toBe("allow");
   });
 });
 
@@ -463,6 +480,33 @@ describe("anti-fraud webhook handler integration", () => {
     expect(await store.getPendingGuardRules("pay_pending_bound")).toBeNull();
   });
 
+  it("lets later pending order rules replace defaults created by card.issued without a payment id", async () => {
+    const store = new MemoryWebhookStore();
+    await store.setPendingGuardRules("pay_late_rules", {
+      cumulativeCapUsd: 350,
+      singleChargeLimitUsd: 11,
+      dailyCapUsd: 21,
+      merchantAllowlist: ["DeepSeek"],
+    });
+    const issued = JSON.stringify({
+      id: "evt_issued_without_payment", type: "card.issued", created_at: "2026-12-28T12:00:00.000Z",
+      data: { card_id: "pp_late_rules", card_type: "online" },
+    });
+    await handleVibedWebhook({ rawBody: issued, signature: hmacHex(issued, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
+    expect((await store.getCard("pp_late_rules"))?.guardRulesIsDefault).toBe(true);
+
+    const completed = JSON.stringify({
+      id: "evt_payment_with_pending_rules", type: "payment.completed", created_at: "2026-12-28T12:00:00.000Z",
+      data: { payment: { id: "pay_late_rules", card_id: "pp_late_rules", amount_usd: 100 } },
+    });
+    await handleVibedWebhook({ rawBody: completed, signature: hmacHex(completed, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 + 1 });
+    expect((await store.getCard("pp_late_rules"))?.rules).toMatchObject({
+      cumulativeCapUsd: 350, singleChargeLimitUsd: 11, dailyCapUsd: 21, merchantAllowlist: ["DeepSeek"],
+    });
+    expect((await store.getCard("pp_late_rules"))?.guardRulesIsDefault).toBe(false);
+    expect(await store.getPendingGuardRules("pay_late_rules")).toBeNull();
+  });
+
   it("scales default caps to the loaded amount and preserves owner-saved rules on either issuance webhook", async () => {
     const store = new MemoryWebhookStore();
     await store.upsertPaymentIntent({
@@ -476,8 +520,9 @@ describe("anti-fraud webhook handler integration", () => {
     });
     await handleVibedWebhook({ rawBody: completed, signature: hmacHex(completed, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
     expect((await store.getCard("pp_scaled"))?.rules).toMatchObject({
-      singleChargeLimitUsd: 100, dailyCapUsd: 100, cumulativeCapUsd: 100,
+      singleChargeLimitUsd: 100, dailyCapUsd: 100, cumulativeCapUsd: 200,
     });
+    expect((await store.getCard("pp_scaled"))?.guardRulesIsDefault).toBe(true);
     await store.setRules("pp_saved", { ...BASE_RULES, singleChargeLimitUsd: 7 });
     await store.setPendingGuardRules("pay_scaled", { ...BASE_RULES, singleChargeLimitUsd: 3 });
     const issued = JSON.stringify({
@@ -486,11 +531,63 @@ describe("anti-fraud webhook handler integration", () => {
     });
     await handleVibedWebhook({ rawBody: issued, signature: hmacHex(issued, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
     expect((await store.getCard("pp_saved"))?.rules.singleChargeLimitUsd).toBe(7);
+    expect((await store.getCard("pp_saved"))?.guardRulesIsDefault).toBe(false);
+  });
+
+  it("rescales only generated defaults when a later event reveals the loaded amount", async () => {
+    const store = new MemoryWebhookStore();
+    const issued = JSON.stringify({
+      id: "evt_scale_later_issued", type: "card.issued", created_at: "2026-12-28T12:00:00.000Z",
+      data: { card_id: "pp_scale_later" },
+    });
+    await handleVibedWebhook({ rawBody: issued, signature: hmacHex(issued, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
+    expect((await store.getCard("pp_scale_later"))?.rules).toMatchObject({
+      singleChargeLimitUsd: 25, dailyCapUsd: 50, cumulativeCapUsd: 200,
+    });
+
+    await store.upsertPaymentIntent({
+      idempotencyKey: "idem_scale_later", vibedPaymentId: "pay_scale_later", mode: "live",
+      cardType: "online", amountUsd: 100, payAmount: null, payAddress: null,
+      status: "completed", expiresAt: null, clientRef: "scale_later_owner",
+    });
+    const completed = JSON.stringify({
+      id: "evt_scale_later_payment", type: "payment.completed", created_at: "2026-12-28T12:00:00.000Z",
+      data: { payment: { id: "pay_scale_later", card_id: "pp_scale_later" } },
+    });
+    await handleVibedWebhook({ rawBody: completed, signature: hmacHex(completed, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 + 1 });
+    expect((await store.getCard("pp_scale_later"))?.rules).toMatchObject({
+      singleChargeLimitUsd: 100, dailyCapUsd: 100, cumulativeCapUsd: 200,
+    });
+    expect((await store.getCard("pp_scale_later"))?.guardRulesIsDefault).toBe(true);
+  });
+
+  it("marks an owner save over generated defaults as custom and keeps it on later amount updates", async () => {
+    const store = new MemoryWebhookStore();
+    const issued = JSON.stringify({
+      id: "evt_owner_save_default", type: "card.issued", created_at: "2026-12-28T12:00:00.000Z",
+      data: { card_id: "pp_owner_saved_default" },
+    });
+    await handleVibedWebhook({ rawBody: issued, signature: hmacHex(issued, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
+    await store.setRules("pp_owner_saved_default", { ...BASE_RULES, singleChargeLimitUsd: 9 });
+    expect((await store.getCard("pp_owner_saved_default"))?.guardRulesIsDefault).toBe(false);
+
+    await store.upsertPaymentIntent({
+      idempotencyKey: "idem_owner_saved_default", vibedPaymentId: "pay_owner_saved_default", mode: "live",
+      cardType: "online", amountUsd: 100, payAmount: null, payAddress: null,
+      status: "completed", expiresAt: null, clientRef: "owner_saved_default",
+    });
+    const completed = JSON.stringify({
+      id: "evt_owner_saved_amount", type: "payment.completed", created_at: "2026-12-28T12:00:00.000Z",
+      data: { payment: { id: "pay_owner_saved_default", card_id: "pp_owner_saved_default" } },
+    });
+    await handleVibedWebhook({ rawBody: completed, signature: hmacHex(completed, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 + 1 });
+    expect((await store.getCard("pp_owner_saved_default"))?.rules.singleChargeLimitUsd).toBe(9);
+    expect((await store.getCard("pp_owner_saved_default"))?.guardRulesIsDefault).toBe(false);
   });
 
   it("releases failed rule initialization so the same webhook can retry", async () => {
     const store = new MemoryWebhookStore();
-    vi.spyOn(store, "setRulesIfMissing").mockRejectedValueOnce(new Error("storage unavailable"));
+    vi.spyOn(store, "applyIssuedRules").mockRejectedValueOnce(new Error("storage unavailable"));
     const rawBody = JSON.stringify({
       id: "evt_rule_retry", type: "card.issued", created_at: "2026-12-28T12:00:00.000Z",
       data: { card_id: "pp_retry" },
@@ -502,6 +599,22 @@ describe("anti-fraud webhook handler integration", () => {
     const retried = await handleVibedWebhook(input);
     expect(retried.status).toBe(200);
     expect(await store.getCard("pp_retry")).not.toBeNull();
+  });
+
+  it("releases payment.completed for retry when the payment intent lookup fails", async () => {
+    const store = new MemoryWebhookStore();
+    vi.spyOn(store, "getPaymentIntentByVibedId").mockRejectedValueOnce(new Error("storage unavailable"));
+    const rawBody = JSON.stringify({
+      id: "evt_intent_retry", type: "payment.completed", created_at: "2026-12-28T12:00:00.000Z",
+      data: { payment: { id: "pay_intent_retry", card_id: "pp_intent_retry" } },
+    });
+    const input = { rawBody, signature: hmacHex(rawBody, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 };
+    const failed = await handleVibedWebhook(input);
+    expect(failed.status).toBe(502);
+    expect(await store.hasProcessed("evt_intent_retry")).toBe(false);
+    const retried = await handleVibedWebhook(input);
+    expect(retried.status).toBe(200);
+    expect((await store.getCard("pp_intent_retry"))?.guardRulesIsDefault).toBe(true);
   });
 });
 

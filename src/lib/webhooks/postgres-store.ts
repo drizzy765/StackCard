@@ -54,7 +54,7 @@ function dbAmount(value: number | null): string | null {
   return value === null ? null : String(value);
 }
 
-function guardRuleValues(cardId: string, rules: GuardRules) {
+function guardRuleValues(cardId: string, rules: GuardRules, isDefault = false) {
   return {
     cardId,
     cumulativeCapUsd: dbMoney(rules.cumulativeCapUsd),
@@ -85,6 +85,7 @@ function guardRuleValues(cardId: string, rules: GuardRules) {
         ? rules.velocityWindowSec
         : 60,
     updatedAt: new Date(),
+    isDefault,
   };
 }
 
@@ -122,6 +123,7 @@ function mapCardRow(card: CardRow, rules: GuardRulesRow): CardGuardState {
     dailySpendDate: today,
     frozen: card.frozen,
     rules: persistedRules,
+    guardRulesIsDefault: rules.isDefault,
     recentTransactionTimestamps: Array.isArray(card.recentTxTimestamps)
       ? card.recentTxTimestamps
           .map((value) => (typeof value === "number" ? value : Number(value)))
@@ -380,6 +382,7 @@ export class PostgresWebhookStore implements WebhookStore {
           ? rules.velocityWindowSec
           : 60,
       updatedAt: now,
+      isDefault: false,
     };
 
     await this.db
@@ -401,6 +404,7 @@ export class PostgresWebhookStore implements WebhookStore {
           singleMerchantLock: values.singleMerchantLock,
           velocityMaxTx: values.velocityMaxTx,
           velocityWindowSec: values.velocityWindowSec,
+          isDefault: false,
           updatedAt: now,
         },
       });
@@ -412,7 +416,11 @@ export class PostgresWebhookStore implements WebhookStore {
     return state;
   }
 
-  async setRulesIfMissing(cardId: string, rules: GuardRules): Promise<CardGuardState> {
+  async applyIssuedRules(
+    cardId: string,
+    rules: GuardRules,
+    options: { isDefault: boolean; replaceDefault: boolean },
+  ): Promise<CardGuardState> {
     await this.db.insert(schema.cards).values({
       vibedCardId: cardId, mode: "unknown", cardType: "unknown", status: "active",
     }).onConflictDoNothing({ target: schema.cards.vibedCardId });
@@ -420,8 +428,33 @@ export class PostgresWebhookStore implements WebhookStore {
       .where(eq(schema.cards.vibedCardId, cardId)).limit(1);
     const cardRow = cardRows[0];
     if (!cardRow) throw new Error(`Unable to persist card ${cardId}`);
-    await this.db.insert(schema.guardRules).values(guardRuleValues(cardRow.id, rules))
-      .onConflictDoNothing({ target: schema.guardRules.cardId });
+    const values = guardRuleValues(cardRow.id, rules, options.isDefault);
+    const insert = this.db.insert(schema.guardRules).values(values);
+    if (options.replaceDefault) {
+      await insert.onConflictDoUpdate({
+        target: schema.guardRules.cardId,
+        set: {
+          cumulativeCapUsd: values.cumulativeCapUsd,
+          singleChargeLimitUsd: values.singleChargeLimitUsd,
+          dailyCapUsd: values.dailyCapUsd,
+          merchantAllowlist: values.merchantAllowlist,
+          merchantBlocklist: values.merchantBlocklist,
+          categoryAllowlist: values.categoryAllowlist,
+          categoryBlocklist: values.categoryBlocklist,
+          autoFreeze: values.autoFreeze,
+          microProbeProtection: values.microProbeProtection,
+          microProbeThresholdUsd: values.microProbeThresholdUsd,
+          singleMerchantLock: values.singleMerchantLock,
+          velocityMaxTx: values.velocityMaxTx,
+          velocityWindowSec: values.velocityWindowSec,
+          isDefault: values.isDefault,
+          updatedAt: values.updatedAt,
+        },
+        setWhere: eq(schema.guardRules.isDefault, true),
+      });
+    } else {
+      await insert.onConflictDoNothing({ target: schema.guardRules.cardId });
+    }
     const state = await this.getCard(cardId);
     if (!state) throw new Error(`Unable to load persisted virtual card ${cardId}`);
     return state;

@@ -122,6 +122,7 @@ export const guardRules = pgTable(
     singleMerchantLock: text("single_merchant_lock"),
     velocityMaxTx: integer("velocity_max_tx").notNull().default(3),
     velocityWindowSec: integer("velocity_window_sec").notNull().default(60),
+    isDefault: boolean("is_default").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },

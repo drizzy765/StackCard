@@ -77,7 +77,7 @@ describe("funding order and bridge quote persistence wiring", () => {
     const status = await paymentGET(new Request(`http://localhost/api/cards/payment?id=${PAYMENT_FIXTURE.id}`));
     expect(status.status).toBe(200);
     expect((await getRuntimeWebhookStore().getCard("pp_fund_status"))?.rules).toMatchObject({
-      singleChargeLimitUsd: 25, dailyCapUsd: 25, cumulativeCapUsd: 25,
+      singleChargeLimitUsd: 25, dailyCapUsd: 25, cumulativeCapUsd: 200,
     });
   });
 

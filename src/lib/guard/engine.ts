@@ -89,15 +89,17 @@ function normalize(value: string): string {
 }
 
 function compactMerchant(value: string): string {
-  return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return value.normalize("NFKC").toUpperCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 function merchantMatches(configured: string, billed: string): boolean {
   const needle = compactMerchant(configured);
   if (!needle) return false;
-  const words = billed.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-  return words.some((word) => word === needle) ||
-    (needle.length >= 4 && compactMerchant(billed).startsWith(needle));
+  const billedCompact = compactMerchant(billed);
+  if (needle === billedCompact) return true;
+  const words = billed.normalize("NFKC").toUpperCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.some((word) => compactMerchant(word) === needle) ||
+    ([...needle].length >= 4 && billedCompact.startsWith(needle));
 }
 
 export function isMerchantAllowed(merchant: string | null | undefined, allowlist: string[] | null | undefined): boolean {
