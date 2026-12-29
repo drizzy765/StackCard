@@ -24,7 +24,7 @@ export async function GET() {
         solana: 0,
       },
       recent_solscan: [],
-      proof: "TBD after real run",
+      proof: "No mainnet settlement has been made yet",
     },
   });
 }

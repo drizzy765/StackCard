@@ -201,3 +201,9 @@ export const telemetryEvents = pgTable("telemetry_events", {
   solanaTxSignature: text("solana_tx_signature"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/** Anonymous sandbox usage counter: hashed random cookie id + timestamp only. */
+export const sandboxVisitors = pgTable("sandbox_visitors", {
+  visitorHash: text("visitor_hash").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});

@@ -143,4 +143,4 @@ Category notes from `benchmarks/latest.json`:
 
 ## Not yet measured
 
-Production/mainnet proof slots (live Vibed webhook RTT, live freeze API latency, source-chain deposit to Solana settlement time, mainnet Solscan transaction hash, mainnet virtual card id, real-user virtual card issuance) are **TBD after real run**. Do not invent tx hashes or virtual card ids; the numbers above are limited to what `benchmarks/latest.json` measured.
+Production/mainnet proof slots (live Vibed webhook RTT, live freeze API latency, source-chain deposit to Solana settlement time, mainnet Solscan transaction hash, mainnet virtual card id, real-user virtual card issuance) have no measurements yet: **no mainnet settlement has been made yet**. Do not invent tx hashes or virtual card ids; the numbers above are limited to what `benchmarks/latest.json` measured.

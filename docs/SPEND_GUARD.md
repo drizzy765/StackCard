@@ -29,6 +29,19 @@ Notes from the engine:
 
 MCP-requested virtual cards (`request_bounded_virtual_card`) always require explicit `perTxCapUsd` and `dailyCapUsd`, default `lifetimeCapUsd` to `dailyCapUsd`, require a non-empty merchant allowlist, force `microProbeProtection: true`, and force `velocityMaxTx: 3` / `velocityWindowSec: 60`. See [MCP.md](./MCP.md).
 
+## Sandbox scenarios
+
+`POST /api/sandbox/demo` accepts an optional `scenario` and evaluates every charge with `evaluateSpendGuard` at fixed timestamps (`src/lib/sandbox-scenarios.ts`); results are never hardcoded. Unknown scenario names return HTTP 400.
+
+| Scenario | Charges | Expected guard result |
+|---|---|---|
+| `overage` (default) | `$120` at `CURSOR` after `$100` prior spend | `PER_TX_CAP_EXCEEDED` + `LIFETIME_CAP_EXCEEDED`, virtual card frozen |
+| `micro_probe` | `$0.62` at `Unknown Merchant`, `$2` threshold | `MICRO_PROBE_DETECTED`, virtual card frozen |
+| `merchant_drift` | `$2.20` at `DeepSeek` (allowed), then `$8.00` at another merchant with a DeepSeek merchant lock | `MERCHANT_LOCK_VIOLATION`, virtual card frozen |
+| `velocity_burst` | Four `$3.00` charges 10 seconds apart, `3` transactions per `60` seconds | `VELOCITY_BURST` on the fourth charge, virtual card frozen |
+
+The sandbox demo runs in local in-memory sandbox storage (`storage: "sandbox_memory"`) and never moves funds. A successful run records one anonymous `sandbox_visitors` row keyed by a SHA-256 hash of a random first-party cookie plus a timestamp; it never stores IP addresses, and the demo keeps working if the table or database is unavailable.
+
 ## What triggers a freeze
 
 1. Vibed sends an HMAC-verified `card.transaction` webhook.

@@ -34,4 +34,12 @@ describe("robots and sitemap", () => {
     expect(buffer.readUInt32BE(16)).toBe(1200);
     expect(buffer.readUInt32BE(20)).toBe(630);
   });
+
+  it("ships the short demo video at /stackcard-ad.mp4", () => {
+    const videoPath = path.join(process.cwd(), "public", "stackcard-ad.mp4");
+    expect(existsSync(videoPath)).toBe(true);
+    const buffer = readFileSync(videoPath);
+    expect(buffer.length).toBeGreaterThan(0);
+    expect(buffer.subarray(4, 8).toString("ascii")).toBe("ftyp");
+  });
 });

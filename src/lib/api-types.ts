@@ -363,6 +363,6 @@ export type WebhookAuditResponse = {
 
 export type StatsResponse = {
   cardsIssued: number;
-  webhookEvents: number;
   autoFreezes: number;
+  sandboxVisitors: number;
 };
