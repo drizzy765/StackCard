@@ -13,6 +13,7 @@ export type CardGuardState = {
   frozen: boolean;
   rules: GuardRules;
   recentTransactionTimestamps: number[];
+  recentMicroProbeTimestamps: number[];
 };
 
 export type CardGuardStateSeed = {
@@ -23,6 +24,7 @@ export type CardGuardStateSeed = {
   dailySpendUsd?: number;
   dailySpendDate?: string;
   recentTransactionTimestamps?: number[];
+  recentMicroProbeTimestamps?: number[];
   clientRef?: string | null;
 };
 
@@ -134,9 +136,11 @@ export interface WebhookStore {
   getCard(cardId: string): Promise<CardGuardState | null>;
   getCardOwner(cardId: string): Promise<string | null>;
   setRules(cardId: string, rules: GuardRules): Promise<CardGuardState>;
+  setRulesIfMissing(cardId: string, rules: GuardRules): Promise<CardGuardState>;
   listCards(): Promise<CardGuardState[]>;
   addSpend(cardId: string, chargeUsd: number): Promise<number>;
   recordTransactionTimestamp(cardId: string, atMs: number): Promise<void>;
+  recordMicroProbeTimestamp(cardId: string, atMs: number): Promise<void>;
   markFrozen(cardId: string): Promise<void>;
   setFrozen(cardId: string, frozen: boolean): Promise<void>;
   recordFreeze(audit: FreezeAuditRecord): Promise<void>;
@@ -235,6 +239,9 @@ export class MemoryWebhookStore implements WebhookStore {
       recentTransactionTimestamps: sanitizeTimestamps(
         state.recentTransactionTimestamps ?? [],
       ),
+      recentMicroProbeTimestamps: sanitizeTimestamps(
+        state.recentMicroProbeTimestamps ?? [],
+      ),
     });
     this.cardRecords.set(state.cardId, {
       vibedCardId: state.cardId,
@@ -278,6 +285,7 @@ export class MemoryWebhookStore implements WebhookStore {
       frozen: card.frozen,
       rules: cloneRules(card.rules),
       recentTransactionTimestamps: sanitizeTimestamps(card.recentTransactionTimestamps),
+      recentMicroProbeTimestamps: sanitizeTimestamps(card.recentMicroProbeTimestamps),
     };
   }
 
@@ -297,6 +305,7 @@ export class MemoryWebhookStore implements WebhookStore {
           frozen: this.cardRecords.get(cardId)?.frozen ?? false,
           rules: cloneRules(rules),
           recentTransactionTimestamps: [],
+          recentMicroProbeTimestamps: [],
         };
     this.cards.set(cardId, next);
     if (!this.cardRecords.has(cardId)) {
@@ -309,6 +318,12 @@ export class MemoryWebhookStore implements WebhookStore {
       });
     }
     return { ...next, rules: cloneRules(next.rules) };
+  }
+
+  async setRulesIfMissing(cardId: string, rules: GuardRules): Promise<CardGuardState> {
+    const existing = this.cards.get(cardId);
+    if (existing) return { ...existing, rules: cloneRules(existing.rules) };
+    return this.setRules(cardId, rules);
   }
 
   async listCards(): Promise<CardGuardState[]> {
@@ -344,6 +359,15 @@ export class MemoryWebhookStore implements WebhookStore {
     card.recentTransactionTimestamps = sanitizeTimestamps(
       [...card.recentTransactionTimestamps, atMs],
       atMs,
+    );
+  }
+
+  async recordMicroProbeTimestamp(cardId: string, atMs: number): Promise<void> {
+    if (typeof atMs !== "number" || !Number.isFinite(atMs)) return;
+    const card = this.cards.get(cardId);
+    if (!card) return;
+    card.recentMicroProbeTimestamps = sanitizeTimestamps(
+      [...card.recentMicroProbeTimestamps, atMs], atMs,
     );
   }
 

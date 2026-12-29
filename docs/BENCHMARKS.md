@@ -5,12 +5,18 @@ The reproducible benchmark suite is `scripts/benchmark.ts` (run with `npm run be
 - [`benchmarks/latest.json`](../benchmarks/latest.json) — machine-readable results.
 - [`benchmarks/BENCHMARK_REPORT.md`](../benchmarks/BENCHMARK_REPORT.md) — generated Markdown report.
 
-Latest generated timestamp from `benchmarks/latest.json`: **`2026-12-28T19:11:15.619Z`**. Reported environment: Node `v22.23.5`, platform `linux`, arch `x64`.
+Latest generated timestamp from `benchmarks/latest.json`: **`2026-12-29T16:33:44.678Z`**. Reported environment: Node `v22.23.5`, platform `linux`, arch `x64`. Part A still contains the live Relay measurement from `2026-12-28T19:11:15.619Z`; only Part B was rerun.
 
 ## How to rerun
 
 ```bash
 npm run benchmark
+```
+
+To refresh Part B only while preserving the saved Part A result and avoiding local environment files, run:
+
+```bash
+node --import tsx scripts/benchmark.ts --part-b
 ```
 
 - **Part A** makes live Relay v3 network requests and requires `RELAY_API_KEY` in the environment or local `.env` (see `.env.example`). If the key is missing or still a placeholder, Part A is marked `skipped` with the explicit reason `RELAY_API_KEY is not configured or is still a placeholder; no live Relay requests were sent.` No secrets are printed or written to the reports.
@@ -71,10 +77,10 @@ Every chain had `status: "verified"`, `http_status: 200`, `samples_attempted: 3`
 
 ## Part B — fraud and webhook harness
 
-**What it measures:** 1,000 labeled adversarial and benign cases (1,649 webhook deliveries) processed through the real constant-time HMAC-SHA256 verifier (`verifyVibedSignature`) and Spend Guard engine (`handleVibedWebhook` → `evaluateSpendGuard`). Freeze transport is an in-process mock. It measures whether fraud is auto-frozen, whether benign charges stay unfrozen, whether forged signatures are rejected, whether replay deliveries are deduplicated, and the latency of HMAC verification, guard decisions, and end-to-end handler decisions.
+**What it measures:** 1,000 labeled adversarial and benign cases (1,849 webhook deliveries) processed through the real constant-time HMAC-SHA256 verifier (`verifyVibedSignature`) and Spend Guard engine (`handleVibedWebhook` → `evaluateSpendGuard`). Freeze transport is an in-process mock. It measures whether fraud is auto-frozen, whether benign charges stay unfrozen, whether forged signatures are rejected, whether replay deliveries are deduplicated, and the latency of HMAC verification, guard decisions, and end-to-end handler decisions.
 
 - `labeled_cases_total`: 1000
-- `webhook_deliveries_total`: 1649
+- `webhook_deliveries_total`: 1849
 - `freeze_calls_total`: 600
 - `store`: `MemoryWebhookStore`
 - Methodology (exact string from JSON): `Each webhook is signed with HMAC-SHA256 and passed through handleVibedWebhook. Freeze transport is an in-process mock, so timings exclude network, Postgres, and Vibed freeze RTT. Decision latency is end-to-end handler time; guard engine latency is the handler's evaluateSpendGuard timing; HMAC latency is verifyVibedSignature timing recorded in the audit row.`
@@ -87,20 +93,20 @@ Every chain had `status: "verified"`, `http_status: 200`, `samples_attempted: 3`
 | `benign_false_freeze_rate_percent` | 0 |
 | `spoofed_signature_rejection_percent` | 100 |
 | `replay_deduplication_percent` | 100 |
-| `engine_decision_samples` | 1350 |
-| `hmac_verify_samples` | 1549 |
+| `engine_decision_samples` | 1550 |
+| `hmac_verify_samples` | 1749 |
 
 | Latency series (ms) | n | min | p50 | p95 | p99 | max | mean |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `decision_latency_ms` | 1649 | 0.0236 | 0.1279 | 0.4904 | 1.9144 | 6.6674 | 0.2017 |
-| `guard_engine_latency_ms` | 1350 | 0.0072 | 0.0148 | 0.0443 | 0.2291 | 1.8482 | 0.0253 |
-| `hmac_verify_latency_ms` | 1549 | 0.0123 | 0.0233 | 0.0773 | 0.2443 | 1.8046 | 0.0348 |
+| `decision_latency_ms` | 1849 | 0.0245 | 0.1239 | 0.3689 | 0.9931 | 11.4784 | 0.1938 |
+| `guard_engine_latency_ms` | 1550 | 0.0077 | 0.0174 | 0.0535 | 0.1649 | 2.3638 | 0.0260 |
+| `hmac_verify_latency_ms` | 1749 | 0.0096 | 0.0208 | 0.0527 | 0.1479 | 8.7474 | 0.0362 |
 
 ### Part B categories (exact values)
 
 | Category | `labeled_cases` | `deliveries` | `success_count` | `rate_percent` | Expected |
 |---|---:|---:|---:|---:|---|
-| `micro_probe` — Micro-probe / card-testing attacks | 200 | 200 | 200 | 100 | Auto-freeze with `MICRO_PROBE_DETECTED` |
+| `micro_probe` — Micro-probe / card-testing attacks | 200 | 400 | 200 | 100 | First small charge passes; second within 10 minutes freezes with `MICRO_PROBE_DETECTED` |
 | `merchant_drift` — Merchant-drift piggybacks | 150 | 300 | 150 | 100 | Valid $2.20 DeepSeek charge allowed; secondary merchant freezes with `MERCHANT_LOCK_VIOLATION` |
 | `velocity_burst` — Rapid-fire velocity bursts | 100 | 499 | 100 | 100 | First 3 charges allowed; 4th charge inside 60s freezes with `VELOCITY_BURST`; later charges ignored |
 | `cap_breaches` — Per-tx / daily / lifetime cap breaches | 150 | 150 | 150 | 100 | Auto-freeze with `PER_TX_CAP_EXCEEDED`, `DAILY_CAP_EXCEEDED`, or `LIFETIME_CAP_EXCEEDED` |
@@ -111,22 +117,22 @@ Every chain had `status: "verified"`, `http_status: 200`, `samples_attempted: 3`
 Observed counts per category (exact):
 
 - `micro_probe`: `frozen: 200`, `reason_matched: 200`, `successful_cases: 200`.
-- `merchant_drift`: `valid_deepseek_allowed: 150`, `piggyback_frozen: 150`, `lock_reason_matched: 150`, `micro_probe_reason_matched: 75`, `successful_cases: 150`.
+- `merchant_drift`: `valid_deepseek_allowed: 150`, `piggyback_frozen: 150`, `lock_reason_matched: 150`, `micro_probe_reason_matched: 0`, `successful_cases: 150`.
 - `velocity_burst`: `first_three_allowed_scenarios: 100`, `burst_reason_matched: 100`, `later_charges_ignored: 99`, `successful_cases: 100`.
 - `cap_breaches`: `per_tx_cap_exceeded: 50`, `daily_cap_exceeded: 50`, `lifetime_cap_exceeded: 50`, `successful_cases: 150`.
 - `forged_hmac`: `rejected_401: 100`, `audit_rejected: 100`, `freeze_calls: 0`.
 - `replay`: `replay_attempts: 100`, `duplicates_detected: 100`, `original_deliveries_allowed: 100`, `duplicate_freeze_calls: 0`.
-- `benign`: `allowed: 200`, `false_freezes: 0`, `small_authorized_charges: 20`.
+- `benign`: `allowed: 200`, `false_freezes: 0`, `small_authorized_charges: 20`, `merchant_name_variants: 20`.
 
 Category notes from `benchmarks/latest.json`:
 
-- `micro_probe`: `$0.50-$1.99 charges from unknown merchants, including $0.62, $0.99, $1.00, and $1.99.`
+- `micro_probe`: `Each labeled attack is two matching $0.50-$1.99 charges from an unknown merchant 60 seconds apart; the first passes and the second freezes.`
 - `merchant_drift`: `150 scenarios x 2 deliveries (valid control + unauthorized secondary merchant; half at $0.62 and half at $3-$8).`
 - `velocity_burst`: `100 bursts of 4-6 charges at $2.20 DeepSeek spaced 3s apart inside a 60s window.`
 - `cap_breaches`: `50 per-transaction, 50 daily, and 50 lifetime cap breaches; each expected reason matched exactly.`
 - `forged_hmac`: `50 tampered payloads with a stale signature and 50 payloads signed with a forged secret.`
 - `replay`: `100 replayed deliveries after 100 allowed original deliveries of the same event_id.`
-- `benign`: `20 virtual cards x 10 charges across DeepSeek, Anthropic, Cursor, OpenAI, and Vercel; includes allowlisted sub-$2 charges.`
+- `benign`: `20 virtual cards x 10 charges across DeepSeek, Anthropic, Cursor, OpenAI, and Vercel; includes one $0.62 legitimate purchase per card and DEEPSEEK*API billing-name variants.`
 
 ### Invariants (exact values)
 

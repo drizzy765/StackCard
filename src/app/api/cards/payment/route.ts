@@ -17,6 +17,7 @@ import {
 } from "@/lib/vibed/client";
 import { sanitizePayment } from "@/lib/vibed/format";
 import { getRuntimeWebhookStore } from "@/lib/webhooks/store";
+import { applyCardGuardRules } from "@/lib/webhooks/handler";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -194,15 +195,7 @@ export async function GET(request: Request) {
         status: "active",
         clientRef: intent?.clientRef ?? undefined,
       });
-      try {
-        const pending = await store.getPendingGuardRules(payment.id);
-        if (pending) {
-          await store.setRules(payment.card_id, pending);
-          await store.deletePendingGuardRules(payment.id);
-        }
-      } catch {
-        // Pending rules are best-effort and never block payment status polling.
-      }
+      await applyCardGuardRules(store, payment.id, payment.card_id, intent?.amountUsd ?? payment.amount_usd);
     }
     const response: PaymentStatusResponse = {
       ok: true,

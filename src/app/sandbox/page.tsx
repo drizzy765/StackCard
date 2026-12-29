@@ -75,7 +75,9 @@ export function sandboxVerdict(result: DemoResult): string | null {
   if (reasons.includes("MICRO_PROBE_DETECTED")) {
     const threshold = result.rules?.microProbeThresholdUsd ?? 2;
     const where = merchant ? ` at ${merchant}` : "";
-    return `${charge} charge${where} is at or below the ${formatWholeUsd(threshold)} micro-probe threshold, so the virtual card was frozen.`;
+    const ordinal = frozenCharge?.index === 2 ? "second " : "";
+    const withinWindow = frozenCharge?.index === 2 ? " within 10 minutes" : "";
+    return `${ordinal}${charge} charge${where}${withinWindow} is at or below the ${formatWholeUsd(threshold)} micro-probe threshold, so the virtual card was frozen.`;
   }
 
   const parts: string[] = [];

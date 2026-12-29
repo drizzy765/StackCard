@@ -37,19 +37,26 @@ function txEvent(
 }
 
 describe("anti-fraud detector 1: micro-probe / card-testing", () => {
-  it("freezes a $0.62 probe from a merchant not on the allowlist by default", () => {
-    const decision = evaluateSpendGuard({
-      rules: {
-        ...BASE_RULES,
-        merchantAllowlist: ["OpenAI", "Anthropic"],
-        microProbeThresholdUsd: 2,
-      },
+  it("allows one small unknown purchase and freezes the second within ten minutes", () => {
+    const rules = { ...BASE_RULES, microProbeThresholdUsd: 2 };
+    const first = evaluateSpendGuard({
+      rules,
       priorCumulativeSpendUsd: 0,
       chargeUsd: 0.62,
       merchant: "LuckySpin",
+      nowMs: T0,
     });
-    expect(decision.action).toBe("freeze");
-    expect(decision.reasons).toContain("MICRO_PROBE_DETECTED");
+    expect(first.action).toBe("allow");
+    const second = evaluateSpendGuard({
+      rules,
+      priorCumulativeSpendUsd: 0,
+      chargeUsd: 0.62,
+      merchant: "LuckySpin",
+      recentMicroProbeTimestamps: [T0],
+      nowMs: T0 + 60_000,
+    });
+    expect(second.action).toBe("freeze");
+    expect(second.reasons).toContain("MICRO_PROBE_DETECTED");
   });
 
   it("freezes at the default $2.00 threshold and allows $2.01", () => {
@@ -58,6 +65,8 @@ describe("anti-fraud detector 1: micro-probe / card-testing", () => {
       priorCumulativeSpendUsd: 0,
       chargeUsd: 2.0,
       merchant: "UnknownVendor",
+      recentMicroProbeTimestamps: [T0 - 1],
+      nowMs: T0,
     });
     expect(probe.action).toBe("freeze");
     expect(probe.reasons).toEqual(["MICRO_PROBE_DETECTED"]);
@@ -100,6 +109,8 @@ describe("anti-fraud detector 1: micro-probe / card-testing", () => {
       priorCumulativeSpendUsd: 0,
       chargeUsd: 4.99,
       merchant: "UnknownVendor",
+      recentMicroProbeTimestamps: [T0 - 1],
+      nowMs: T0,
     });
     expect(custom.reasons).toEqual(["MICRO_PROBE_DETECTED"]);
   });
@@ -151,9 +162,32 @@ describe("anti-fraud detector 2: single-merchant lock", () => {
       rules,
       priorCumulativeSpendUsd: 0,
       chargeUsd: 5,
-      merchant: "DeepSeek AI",
+      merchant: "Another AI",
     });
     expect(partial.reasons).toEqual(["MERCHANT_LOCK_VIOLATION"]);
+  });
+
+  it("normalizes allowlist and lock names, and rejects unrelated names and short prefixes", () => {
+    const rules: GuardRules = {
+      ...BASE_RULES,
+      merchantAllowlist: ["Deep Seek"],
+      singleMerchantLock: "DeepSeek",
+    };
+    for (const merchant of ["DEEPSEEK*API", "DeepSeek", "Acme DEEPSEEK subscription"]) {
+      expect(evaluateSpendGuard({ rules, priorCumulativeSpendUsd: 0, chargeUsd: 5, merchant }).action)
+        .toBe("allow");
+    }
+    for (const merchant of ["SuperDeepSeek", "OtherVendor"]) {
+      expect(evaluateSpendGuard({ rules, priorCumulativeSpendUsd: 0, chargeUsd: 5, merchant }).reasons)
+        .toContain("MERCHANT_LOCK_VIOLATION");
+    }
+    const shortPrefix = evaluateSpendGuard({
+      rules: { ...BASE_RULES, merchantAllowlist: ["Dee"], singleMerchantLock: null },
+      priorCumulativeSpendUsd: 0,
+      chargeUsd: 5,
+      merchant: "DeepSeek*API",
+    });
+    expect(shortPrefix.reasons).toContain("merchant_not_allowed");
   });
 });
 
@@ -263,7 +297,7 @@ describe("anti-fraud webhook handler integration", () => {
     expect(freezeCard).toHaveBeenCalledTimes(1);
     expect(freezeCard).toHaveBeenCalledWith("pp_antifraud", "freeze-evt_piggyback_062");
     expect(piggybackResult.body.guard?.reasons).toContain("MERCHANT_LOCK_VIOLATION");
-    expect(piggybackResult.body.guard?.reasons).toContain("MICRO_PROBE_DETECTED");
+    expect(piggybackResult.body.guard?.reasons).not.toContain("MICRO_PROBE_DETECTED");
 
     const card = await store.getCard("pp_antifraud");
     expect(card?.frozen).toBe(true);
@@ -274,9 +308,7 @@ describe("anti-fraud webhook handler integration", () => {
       chargeUsd: 0.62,
       merchant: "LuckySpin",
     });
-    expect(audit[0]?.reasons).toEqual(
-      expect.arrayContaining(["MERCHANT_LOCK_VIOLATION", "MICRO_PROBE_DETECTED"]),
-    );
+    expect(audit[0]?.reasons).toContain("MERCHANT_LOCK_VIOLATION");
     expect(store.auditLog[0]?.reason).toContain("MERCHANT_LOCK_VIOLATION");
 
     // Replaying the same event id must not trigger a second freeze.
@@ -288,6 +320,24 @@ describe("anti-fraud webhook handler integration", () => {
       nowMs: T0 + 6_000,
     });
     expect(replay.body.duplicate).toBe(true);
+    expect(freezeCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("freezes only the second unknown small charge and retains its timestamp", async () => {
+    const store = new MemoryWebhookStore();
+    await store.setRules("pp_antifraud", {
+      ...BASE_RULES,
+      microProbeProtection: true,
+      microProbeThresholdUsd: 2,
+    });
+    const freezeCard = vi.fn(async () => undefined);
+    const first = txEvent("evt_probe_first", { amount_usd: -0.62, merchant: "Unknown Shop" });
+    const firstResult = await handleVibedWebhook({ ...first, secret: SECRET, store, freezeCard, nowMs: T0 });
+    expect(firstResult.body.frozen).toBe(false);
+    const second = txEvent("evt_probe_second", { amount_usd: -0.62, merchant: "Unknown Shop" });
+    const secondResult = await handleVibedWebhook({ ...second, secret: SECRET, store, freezeCard, nowMs: T0 + 5 * 60_000 });
+    expect(secondResult.body.frozen).toBe(true);
+    expect(secondResult.body.guard?.reasons).toContain("MICRO_PROBE_DETECTED");
     expect(freezeCard).toHaveBeenCalledTimes(1);
   });
 
@@ -411,6 +461,47 @@ describe("anti-fraud webhook handler integration", () => {
       velocityWindowSec: 60,
     });
     expect(await store.getPendingGuardRules("pay_pending_bound")).toBeNull();
+  });
+
+  it("scales default caps to the loaded amount and preserves owner-saved rules on either issuance webhook", async () => {
+    const store = new MemoryWebhookStore();
+    await store.upsertPaymentIntent({
+      idempotencyKey: "idem_scaled", vibedPaymentId: "pay_scaled", mode: "live",
+      cardType: "online", amountUsd: 100, payAmount: null, payAddress: null,
+      status: "completed", expiresAt: null, clientRef: "owner_scaled",
+    });
+    const completed = JSON.stringify({
+      id: "evt_scaled_payment", type: "payment.completed", created_at: "2026-12-28T12:00:00.000Z",
+      data: { payment: { id: "pay_scaled", card_id: "pp_scaled", card_type: "online" } },
+    });
+    await handleVibedWebhook({ rawBody: completed, signature: hmacHex(completed, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
+    expect((await store.getCard("pp_scaled"))?.rules).toMatchObject({
+      singleChargeLimitUsd: 100, dailyCapUsd: 100, cumulativeCapUsd: 100,
+    });
+    await store.setRules("pp_saved", { ...BASE_RULES, singleChargeLimitUsd: 7 });
+    await store.setPendingGuardRules("pay_scaled", { ...BASE_RULES, singleChargeLimitUsd: 3 });
+    const issued = JSON.stringify({
+      id: "evt_saved_issued", type: "card.issued", created_at: "2026-12-28T12:00:00.000Z",
+      data: { payment_id: "pay_scaled", card_id: "pp_saved", card_type: "online" },
+    });
+    await handleVibedWebhook({ rawBody: issued, signature: hmacHex(issued, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 });
+    expect((await store.getCard("pp_saved"))?.rules.singleChargeLimitUsd).toBe(7);
+  });
+
+  it("releases failed rule initialization so the same webhook can retry", async () => {
+    const store = new MemoryWebhookStore();
+    vi.spyOn(store, "setRulesIfMissing").mockRejectedValueOnce(new Error("storage unavailable"));
+    const rawBody = JSON.stringify({
+      id: "evt_rule_retry", type: "card.issued", created_at: "2026-12-28T12:00:00.000Z",
+      data: { card_id: "pp_retry" },
+    });
+    const input = { rawBody, signature: hmacHex(rawBody, SECRET), secret: SECRET, store, freezeCard: vi.fn(), nowMs: T0 };
+    const failed = await handleVibedWebhook(input);
+    expect(failed.status).toBe(502);
+    expect(await store.hasProcessed("evt_rule_retry")).toBe(false);
+    const retried = await handleVibedWebhook(input);
+    expect(retried.status).toBe(200);
+    expect(await store.getCard("pp_retry")).not.toBeNull();
   });
 });
 

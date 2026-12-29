@@ -1,5 +1,6 @@
 import {
   evaluateSpendGuard,
+  isMerchantAllowed,
   type GuardDecision,
   type GuardReason,
   type GuardRules,
@@ -34,8 +35,8 @@ export const SANDBOX_SCENARIOS: readonly SandboxScenarioOption[] = [
     id: "micro_probe",
     title: "Card-testing charge",
     plainEnglish:
-      "A $0.62 charge at an unknown merchant trips the $2 micro-probe threshold, so the virtual card freezes.",
-    buttonLabel: "Simulate card-testing charge",
+      "One $0.62 purchase from an unknown merchant is allowed; a second within 10 minutes trips the micro-probe detector and freezes the virtual card.",
+    buttonLabel: "Simulate two small charges",
   },
   {
     id: "merchant_drift",
@@ -118,7 +119,10 @@ const SCENARIO_DEFINITIONS: Record<SandboxScenarioId, ScenarioDefinition> = {
       singleMerchantLock: null,
     },
     priorCumulativeSpendUsd: 0,
-    charges: [{ amountUsd: 0.62, merchant: "Unknown Merchant", offsetMs: 0 }],
+    charges: [
+      { amountUsd: 0.62, merchant: "Unknown Merchant", offsetMs: 0 },
+      { amountUsd: 0.62, merchant: "Unknown Merchant", offsetMs: 5 * 60 * 1000 },
+    ],
   },
   merchant_drift: {
     demo: "merchant_drift_deepseek_lock",
@@ -157,6 +161,7 @@ export function evaluateSandboxScenario(
   let priorCumulativeSpendUsd = definition.priorCumulativeSpendUsd;
   let priorDailySpendUsd = 0;
   const recentTransactionTimestamps: number[] = [];
+  const recentMicroProbeTimestamps: number[] = [];
   const charges: SandboxChargeResult[] = [];
   let lastDecision: GuardDecision | null = null;
 
@@ -170,6 +175,7 @@ export function evaluateSandboxScenario(
       chargeUsd: charge.amountUsd,
       merchant: charge.merchant,
       recentTransactionTimestamps: [...recentTransactionTimestamps],
+      recentMicroProbeTimestamps: [...recentMicroProbeTimestamps],
       nowMs,
     });
     const frozen = decision.action === "freeze";
@@ -187,6 +193,10 @@ export function evaluateSandboxScenario(
     priorCumulativeSpendUsd = decision.projectedCumulativeUsd;
     priorDailySpendUsd = decision.projectedDailyUsd;
     recentTransactionTimestamps.push(nowMs);
+    if (
+      charge.amountUsd <= (definition.rules.microProbeThresholdUsd ?? 2) &&
+      !isMerchantAllowed(charge.merchant, definition.rules.merchantAllowlist)
+    ) recentMicroProbeTimestamps.push(nowMs);
   }
 
   const finalDecision = lastDecision ?? {

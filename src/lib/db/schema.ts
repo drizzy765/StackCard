@@ -88,6 +88,10 @@ export const cards = pgTable(
       .$type<number[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    recentMicroProbeTimestamps: jsonb("recent_micro_probe_timestamps")
+      .$type<number[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("cards_vibed_card_id_uidx").on(table.vibedCardId)],

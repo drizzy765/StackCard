@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as paymentPOST } from "@/app/api/cards/payment/route";
+import { GET as paymentGET, POST as paymentPOST } from "@/app/api/cards/payment/route";
 import { POST as quotePOST } from "@/app/api/quote/route";
 import { GET as bridgeGET } from "@/app/api/bridge-status/route";
 import { getRuntimeWebhookStore, resetRuntimeWebhookStore } from "@/lib/webhooks/store";
@@ -60,6 +60,27 @@ beforeEach(() => {
 });
 
 describe("funding order and bridge quote persistence wiring", () => {
+  it("applies amount-scaled default Spend Guard rules when /fund payment status returns a virtual card", async () => {
+    installFetchMock((url) => {
+      if (url.endsWith("/payments")) return jsonResponse(PAYMENT_FIXTURE);
+      if (url.endsWith(`/payments/${PAYMENT_FIXTURE.id}`)) {
+        return jsonResponse({ ...PAYMENT_FIXTURE, status: "completed", card_id: "pp_fund_status" });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    });
+    const created = await paymentPOST(new Request("http://localhost/api/cards/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "idem-fund-status" },
+      body: JSON.stringify({ amount_usd: 25, card_type: "online", client_ref: "fund_status_owner" }),
+    }));
+    expect(created.status).toBe(200);
+    const status = await paymentGET(new Request(`http://localhost/api/cards/payment?id=${PAYMENT_FIXTURE.id}`));
+    expect(status.status).toBe(200);
+    expect((await getRuntimeWebhookStore().getCard("pp_fund_status"))?.rules).toMatchObject({
+      singleChargeLimitUsd: 25, dailyCapUsd: 25, cumulativeCapUsd: 25,
+    });
+  });
+
   it("persists a payment intent, bridge quote, and bridge status through the runtime store", async () => {
     installFetchMock((url) => {
       if (url.endsWith("/payments")) return jsonResponse(PAYMENT_FIXTURE);

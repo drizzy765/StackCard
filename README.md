@@ -78,7 +78,7 @@ Solana USDC direct skips Relay and pays `pay_address` itself.
 
 ## Benchmark verification rules
 
-Spend Guard defaults (`DEFAULT_GUARD_RULES` in `src/lib/guard/rules.ts`): micro-probe threshold **$2.00**, velocity **3 tx / 60s**, per-transaction cap **$25**, daily cap **$50**, lifetime cap **$200**. `request_bounded_virtual_card` requires explicit per-transaction and daily caps and forces micro-probe and velocity protection on.
+Spend Guard defaults (`DEFAULT_GUARD_RULES` in `src/lib/guard/rules.ts`): micro-probe threshold **$2.00**, velocity **3 tx / 60s**, and fallback caps of **$25** per transaction, **$50** daily, and **$200** lifetime. Newly issued virtual cards scale their caps to the loaded amount; the fallback caps apply only when that amount is unavailable. `request_bounded_virtual_card` requires explicit per-transaction and daily caps and forces micro-probe and velocity protection on.
 
 Reproduce the measured results:
 
@@ -140,7 +140,7 @@ Reproduce with:
 npm run benchmark
 ```
 
-Every value below is measured by `npm run benchmark` (run 2026-12-28T19:11:15.619Z) and written to `benchmarks/latest.json` and `benchmarks/BENCHMARK_REPORT.md`. No numbers are fabricated. Part A makes live Relay v3 network requests; Part B runs 1,000 labeled cases (1,649 webhook deliveries) through the real HMAC-SHA256 verifier and Spend Guard engine with an in-process freeze mock. The same numbers render live at [stackcard-one.vercel.app/benchmarks](https://stackcard-one.vercel.app/benchmarks).
+Part A below is from the live Relay run at `2026-12-28T19:11:15.619Z`; Part B was rerun locally on `2026-12-29` without Relay requests. Part B runs 1,000 labeled cases (1,849 webhook deliveries) through the real HMAC-SHA256 verifier and Spend Guard engine with an in-process freeze mock. The measured values are written to `benchmarks/latest.json` and `benchmarks/BENCHMARK_REPORT.md`, and render at [stackcard-one.vercel.app/benchmarks](https://stackcard-one.vercel.app/benchmarks).
 
 ### Part A — Live 8-chain Relay v3 onboarding (`EXACT_OUTPUT`, $15.34 Solana USDC)
 
@@ -165,8 +165,9 @@ Every value below is measured by `npm run benchmark` (run 2026-12-28T19:11:15.61
 - Benign false-freeze rate: **0.00%** (0/200 benign charges)
 - Spoofed signature rejection: **100.00%** (100/100 forged/tampered HMACs)
 - Replay deduplication: **100.00%** (100/100 replayed event_id deliveries)
-- Decision latency (end-to-end handler): **p50 0.1279 ms · p95 0.4904 ms · p99 1.9144 ms** (n=1649)
-- Spend Guard engine decision latency: **p50 0.0148 ms · p95 0.0443 ms · p99 0.2291 ms** (n=1350)
+- Decision latency (end-to-end handler): **p50 0.1239 ms · p95 0.3689 ms · p99 0.9931 ms** (n=1849)
+- Spend Guard engine decision latency: **p50 0.0174 ms · p95 0.0535 ms · p99 0.1649 ms** (n=1550)
+- HMAC-SHA256 verification latency: **p50 0.0208 ms · p95 0.0527 ms · p99 0.1479 ms** (n=1749)
 
 | Metric | Measured | Result |
 |---|---|---|
@@ -174,23 +175,23 @@ Every value below is measured by `npm run benchmark` (run 2026-12-28T19:11:15.61
 | Benign false-freeze rate | 0.00% | PASS |
 | Spoofed signature rejection | 100.00% | PASS |
 | Replay deduplication | 100.00% | PASS |
-| Decision latency p50 / p95 / p99 | 0.1279 ms / 0.4904 ms / 1.9144 ms | measured (n=1649) |
+| Decision latency p50 / p95 / p99 | 0.1239 ms / 0.3689 ms / 0.9931 ms | measured (n=1849) |
 
 | Stage | p50 (ms) | p95 (ms) | p99 (ms) | min (ms) | max (ms) | n |
 |---|---:|---:|---:|---:|---:|---:|
-| Spend Guard decision (guardDecisionMs) | 0.0148 | 0.0443 | 0.2291 | 0.0072 | 1.8482 | 1350 |
-| HMAC-SHA256 verify (hmacVerifyMs) | 0.0233 | 0.0773 | 0.2443 | 0.0123 | 1.8046 | 1549 |
-| End-to-end webhook decision (handleVibedWebhook) | 0.1279 | 0.4904 | 1.9144 | 0.0236 | 6.6674 | 1649 |
+| Spend Guard decision (guardDecisionMs) | 0.0174 | 0.0535 | 0.1649 | 0.0077 | 2.3638 | 1550 |
+| HMAC-SHA256 verify (hmacVerifyMs) | 0.0208 | 0.0527 | 0.1479 | 0.0096 | 8.7474 | 1749 |
+| End-to-end webhook decision (handleVibedWebhook) | 0.1239 | 0.3689 | 0.9931 | 0.0245 | 11.4784 | 1849 |
 
 | Category | Labeled cases | Deliveries | Expected | Observed | Rate |
 |---|---:|---:|---|---|---:|
-| Micro-probe / card-testing attacks | 200 | 200 | Auto-freeze with MICRO_PROBE_DETECTED | frozen: 200 · reason matched: 200 · successful cases: 200 | 100.00% |
-| Merchant-drift piggybacks | 150 | 300 | Valid $2.20 DeepSeek charge allowed; secondary merchant freezes with MERCHANT_LOCK_VIOLATION | valid deepseek allowed: 150 · piggyback frozen: 150 · lock reason matched: 150 · micro probe reason matched: 75 · successful cases: 150 | 100.00% |
+| Micro-probe / card-testing attacks | 200 | 400 | First small charge passes; second within 10 minutes freezes with MICRO_PROBE_DETECTED | frozen: 200 · reason matched: 200 · successful cases: 200 | 100.00% |
+| Merchant-drift piggybacks | 150 | 300 | Valid $2.20 DeepSeek charge allowed; secondary merchant freezes with MERCHANT_LOCK_VIOLATION | valid deepseek allowed: 150 · piggyback frozen: 150 · lock reason matched: 150 · micro probe reason matched: 0 · successful cases: 150 | 100.00% |
 | Rapid-fire velocity bursts | 100 | 499 | First 3 charges allowed; 4th charge inside 60s freezes with VELOCITY_BURST; later charges ignored | first three allowed scenarios: 100 · burst reason matched: 100 · later charges ignored: 99 · successful cases: 100 | 100.00% |
 | Per-tx / daily / lifetime cap breaches | 150 | 150 | Auto-freeze with PER_TX_CAP_EXCEEDED, DAILY_CAP_EXCEEDED, or LIFETIME_CAP_EXCEEDED | per tx cap exceeded: 50 · daily cap exceeded: 50 · lifetime cap exceeded: 50 · successful cases: 150 | 100.00% |
 | Forged / tampered HMAC-SHA256 signatures | 100 | 100 | 401 invalid_signature, rejected audit row, zero freeze calls | rejected 401: 100 · audit rejected: 100 · freeze calls: 0 | 100.00% |
 | Duplicate / replayed event_id webhooks | 100 | 200 | Second delivery returns duplicate:true with no second freeze | replay attempts: 100 · duplicates detected: 100 · original deliveries allowed: 100 · duplicate freeze calls: 0 | 100.00% |
-| Legitimate benign AI/cloud charges | 200 | 200 | Allowed within caps; zero false freezes | allowed: 200 · false freezes: 0 · small authorized charges: 20 | 100.00% |
+| Legitimate benign AI/cloud charges | 200 | 200 | Allowed within caps; zero false freezes | allowed: 200 · false freezes: 0 · small authorized purchases: 20 · merchant billing-name variants: 20 | 100.00% |
 
 Timings are CPU-local and exclude network, Postgres, and Vibed freeze RTT. Full methodology and per-category notes: `benchmarks/BENCHMARK_REPORT.md`.
 
@@ -293,7 +294,7 @@ Eight screenshots from Claude Desktop on Windows. Screenshots 1–4 show the plu
 
 **Is this a real virtual card?**
 
-Yes. StackCard uses the Vibed Cards API white-label virtual card product. Live routes call Vibed `POST /api/v1/payments` to create a virtual card funding order; after Vibed sends a signed `payment.completed` webhook, `handleVibedWebhook` stores the virtual card record and applies any pending guard rules, and Vibed issues/loads the virtual card. `/sandbox` and `/api/sandbox/*` use the test/simulated paths (`VIBED_TEST_API_KEY` or the local in-memory demo), and `STACKCARD_MCP_MODE=sandbox` keeps `stackcard-mcp` on the test key. No mainnet settlement has been made yet.
+Yes. StackCard uses the Vibed Cards API white-label virtual card product. Live routes call Vibed `POST /api/v1/payments` to create a virtual card funding order; after Vibed sends a signed `payment.completed` webhook, `handleVibedWebhook` stores the virtual card record and applies saved order rules or loaded-amount-scaled defaults, while preserving existing owner-saved rules. `/sandbox` and `/api/sandbox/*` use the test/simulated paths (`VIBED_TEST_API_KEY` or the local in-memory demo), and `STACKCARD_MCP_MODE=sandbox` keeps `stackcard-mcp` on the test key. No mainnet settlement has been made yet.
 
 **Which chains can fund it?**
 
@@ -301,7 +302,7 @@ Eight source chains through Relay `EXACT_OUTPUT` deposit quotes — Base, Arbitr
 
 **What happens when fraud is detected?**
 
-On an approved `card.transaction` webhook, `evaluateSpendGuard` (`src/lib/guard/engine.ts`) returns `action: "freeze"` with reason codes. `handleVibedWebhook` calls Vibed `POST /api/v1/cards/{id}/freeze` with idempotency key `freeze-${event.id}`, marks the stored virtual card frozen, writes `freeze_audit_logs`, and returns `frozen: true`. In Part B of [`benchmarks/latest.json`](./benchmarks/latest.json), `fraud_auto_freeze_rate_percent` is `100` with `freeze_calls_total: 600`, while `benign_false_freeze_rate_percent` is `0`. Full rules are in [docs/SPEND_GUARD.md](./docs/SPEND_GUARD.md).
+Spend Guard is rule-based and acts after a charge is approved, so the triggering charge still goes through. For a rule breach, `handleVibedWebhook` calls Vibed `POST /api/v1/cards/{id}/freeze` with idempotency key `freeze-${event.id}`, marks the stored virtual card frozen, and writes `freeze_audit_logs`. A single small purchase does not trigger the micro-probe rule; a second qualifying charge within 10 minutes does. Full rules are in [docs/SPEND_GUARD.md](./docs/SPEND_GUARD.md).
 
 **Does the AI agent ever see the card number?**
 
@@ -317,11 +318,11 @@ Vibed's card issue and top-up pricing is live from Vibed `GET /api/v1/pricing` t
 
 **Can I try it without money (sandbox)?**
 
-Yes. `/sandbox` calls `POST /api/sandbox/demo`, a local in-memory Spend Guard demo with four deterministic scenarios (`overage`, `micro_probe`, `merchant_drift`, `velocity_burst`) evaluated by the real guard engine on fixed timestamps; unknown scenario names return 400, and it reports "Sandbox run · simulated locally · no live keys · no funds moved." A successful run records one row in `sandbox_visitors` keyed by a SHA-256 hash of a random first-party cookie plus a timestamp (never an IP); if the table or database is unavailable the demo still works. The `/api/sandbox/*` routes require `VIBED_TEST_API_KEY` and reject keys from the wrong mode, and `stackcard-mcp` supports `STACKCARD_MCP_MODE=sandbox`. Environment variable names are listed in `.env.example` and [docs/MCP.md](./docs/MCP.md).
+Yes. `/sandbox` calls `POST /api/sandbox/demo`, a local in-memory Spend Guard demo with four deterministic scenarios (`overage`, `micro_probe`, `merchant_drift`, `velocity_burst`) evaluated by the real guard engine on fixed timestamps. The micro-probe scenario allows one small purchase and freezes on the second within 10 minutes. Unknown scenario names return 400, and it reports "Sandbox run · simulated locally · no live keys · no funds moved." A successful run records one row in `sandbox_visitors` keyed by a SHA-256 hash of a random first-party cookie plus a timestamp (never an IP); if the table or database is unavailable the demo still works. The `/api/sandbox/*` routes require `VIBED_TEST_API_KEY` and reject keys from the wrong mode, and `stackcard-mcp` supports `STACKCARD_MCP_MODE=sandbox`. Environment variable names are listed in `.env.example` and [docs/MCP.md](./docs/MCP.md).
 
 **How was it tested?**
 
-`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 266`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json). `npm run benchmark` runs live Part A Relay quotes and Part B; `node --import tsx scripts/benchmark.ts --part-b` reruns Part B only without loading local environment files. The current Part B has 1,000 labeled cases / 1,849 webhook deliveries and reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1239 ms`, p95 `0.3689 ms`, p99 `0.9931 ms` (n=1849). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 
 **How do I use it from Claude?**
 

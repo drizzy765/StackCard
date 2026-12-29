@@ -27,7 +27,7 @@ describe("/benchmarks page", () => {
     // Run metadata and reproduction command come from the JSON file.
     expect(text).toContain(latest.generated_at);
     expect(text).toContain(`Reproduce: ${latest.reproduce}`);
-    expect(latest.reproduce).toBe("npm run benchmark");
+    expect(latest.reproduce).toBe("node --import tsx scripts/benchmark.ts --part-b");
     expect(text).toContain(
       `${latest.environment.node} · ${latest.environment.platform}/${latest.environment.arch}`,
     );

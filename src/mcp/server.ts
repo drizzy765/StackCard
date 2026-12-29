@@ -1381,7 +1381,7 @@ const boundedCardInputSchema = z
       .positive()
       .max(1000)
       .optional()
-      .describe("Optional micro-probe threshold in USD; defaults to 2.00."),
+      .describe("Optional micro-probe threshold in USD; defaults to 2.00. One small purchase passes; a second charge from outside the allowlist within 10 minutes trips the rule."),
     clientRef: z
       .string()
       .max(128)

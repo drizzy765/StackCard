@@ -54,6 +54,40 @@ function dbAmount(value: number | null): string | null {
   return value === null ? null : String(value);
 }
 
+function guardRuleValues(cardId: string, rules: GuardRules) {
+  return {
+    cardId,
+    cumulativeCapUsd: dbMoney(rules.cumulativeCapUsd),
+    singleChargeLimitUsd: dbMoney(rules.singleChargeLimitUsd),
+    dailyCapUsd:
+      rules.dailyCapUsd === null || rules.dailyCapUsd === undefined
+        ? null
+        : dbMoney(rules.dailyCapUsd),
+    merchantAllowlist: rules.merchantAllowlist ?? [],
+    merchantBlocklist: rules.merchantBlocklist ?? [],
+    categoryAllowlist: rules.categoryAllowlist ?? [],
+    categoryBlocklist: rules.categoryBlocklist ?? [],
+    autoFreeze: rules.autoFreeze ?? true,
+    microProbeProtection: rules.microProbeProtection ?? true,
+    microProbeThresholdUsd: dbMoney(
+      typeof rules.microProbeThresholdUsd === "number" &&
+        Number.isFinite(rules.microProbeThresholdUsd) && rules.microProbeThresholdUsd > 0
+        ? rules.microProbeThresholdUsd
+        : 2,
+    ),
+    singleMerchantLock: rules.singleMerchantLock?.trim() || null,
+    velocityMaxTx:
+      typeof rules.velocityMaxTx === "number" && Number.isInteger(rules.velocityMaxTx) && rules.velocityMaxTx > 0
+        ? rules.velocityMaxTx
+        : 3,
+    velocityWindowSec:
+      typeof rules.velocityWindowSec === "number" && Number.isInteger(rules.velocityWindowSec) && rules.velocityWindowSec > 0
+        ? rules.velocityWindowSec
+        : 60,
+    updatedAt: new Date(),
+  };
+}
+
 function parseDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const date = new Date(value);
@@ -93,6 +127,10 @@ function mapCardRow(card: CardRow, rules: GuardRulesRow): CardGuardState {
           .map((value) => (typeof value === "number" ? value : Number(value)))
           .filter((value) => typeof value === "number" && Number.isFinite(value))
           .sort((a, b) => a - b)
+      : [],
+    recentMicroProbeTimestamps: Array.isArray(card.recentMicroProbeTimestamps)
+      ? card.recentMicroProbeTimestamps.map((value) => typeof value === "number" ? value : Number(value))
+          .filter((value) => Number.isFinite(value)).sort((a, b) => a - b)
       : [],
   };
 }
@@ -207,6 +245,7 @@ export class PostgresWebhookStore implements WebhookStore {
         dailySpendDate: state.dailySpendDate ?? todayKey(),
         frozen: state.frozen,
         recentTxTimestamps: state.recentTransactionTimestamps ?? [],
+        recentMicroProbeTimestamps: state.recentMicroProbeTimestamps ?? [],
       })
       .where(eq(schema.cards.vibedCardId, state.cardId));
     const ownerRef = state.clientRef?.trim() || null;
@@ -373,6 +412,21 @@ export class PostgresWebhookStore implements WebhookStore {
     return state;
   }
 
+  async setRulesIfMissing(cardId: string, rules: GuardRules): Promise<CardGuardState> {
+    await this.db.insert(schema.cards).values({
+      vibedCardId: cardId, mode: "unknown", cardType: "unknown", status: "active",
+    }).onConflictDoNothing({ target: schema.cards.vibedCardId });
+    const cardRows = await this.db.select({ id: schema.cards.id }).from(schema.cards)
+      .where(eq(schema.cards.vibedCardId, cardId)).limit(1);
+    const cardRow = cardRows[0];
+    if (!cardRow) throw new Error(`Unable to persist card ${cardId}`);
+    await this.db.insert(schema.guardRules).values(guardRuleValues(cardRow.id, rules))
+      .onConflictDoNothing({ target: schema.guardRules.cardId });
+    const state = await this.getCard(cardId);
+    if (!state) throw new Error(`Unable to load persisted virtual card ${cardId}`);
+    return state;
+  }
+
   async listCards(): Promise<CardGuardState[]> {
     const rows = await this.db
       .select({ card: schema.cards, rules: schema.guardRules })
@@ -411,6 +465,18 @@ export class PostgresWebhookStore implements WebhookStore {
         ), '[]'::jsonb) || jsonb_build_array(${atMs}::bigint)`,
       })
       .where(eq(schema.cards.vibedCardId, cardId));
+  }
+
+  async recordMicroProbeTimestamp(cardId: string, atMs: number): Promise<void> {
+    if (!Number.isFinite(atMs)) return;
+    const cutoff = atMs - 24 * 60 * 60 * 1000;
+    await this.db.update(schema.cards).set({
+      recentMicroProbeTimestamps: sql`COALESCE((
+        SELECT jsonb_agg(elem::bigint)
+        FROM jsonb_array_elements_text(COALESCE(${schema.cards.recentMicroProbeTimestamps}, '[]'::jsonb)) AS t(elem)
+        WHERE (elem)::bigint >= ${cutoff}
+      ), '[]'::jsonb) || jsonb_build_array(${atMs}::bigint)`,
+    }).where(eq(schema.cards.vibedCardId, cardId));
   }
 
   async markFrozen(cardId: string): Promise<void> {
