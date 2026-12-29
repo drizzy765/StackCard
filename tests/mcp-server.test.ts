@@ -12,7 +12,11 @@ import {
   validateBoundedCardRequest,
   type McpVibedClient,
 } from "@/mcp/server";
-import { MemoryWebhookStore, resetRuntimeWebhookStore } from "@/lib/webhooks/store";
+import {
+  MemoryWebhookStore,
+  resetRuntimeWebhookStore,
+  type WebhookStore,
+} from "@/lib/webhooks/store";
 import type { GuardRules } from "@/lib/guard/engine";
 import type { RelayQuoteResponse } from "@/lib/relay/client";
 import type { VibedCard, VibedPayment } from "@/lib/vibed/client";
@@ -138,6 +142,24 @@ function createMockVibed(
     activateSandboxCard,
     freezeCard,
   };
+}
+
+function createLiveTestStore(): WebhookStore {
+  const backing = new MemoryWebhookStore();
+  const store: Record<string, unknown> = {};
+  for (const name of Object.getOwnPropertyNames(MemoryWebhookStore.prototype)) {
+    if (name === "constructor") continue;
+    const value = (backing as unknown as Record<string, unknown>)[name];
+    if (typeof value === "function") {
+      store[name] = (value as (...args: unknown[]) => unknown).bind(backing);
+    }
+  }
+  return store as unknown as WebhookStore;
+}
+
+function stubReachableLiveDatabase() {
+  vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+  return vi.fn(async () => true);
 }
 
 beforeEach(() => {
@@ -296,18 +318,23 @@ describe("request_bounded_virtual_card", () => {
   });
 
   it("persists pending bounded rules when Vibed has not issued the virtual card yet", async () => {
-    const store = new MemoryWebhookStore();
+    const store = createLiveTestStore();
+    const checkDatabase = stubReachableLiveDatabase();
     const vibed = createMockVibed({ ...PAYMENT_FIXTURE, card_id: null });
     const result = await requestBoundedVirtualCard(
       { ...VALID_REQUEST, idempotencyKey: "wanted-key-1" },
       {
         store,
         mode: "live",
+        checkDatabase,
         createVibedClient: () => vibed.client,
       },
     );
     expect(result.ok).toBe(true);
     expect(result.cardId).toBeNull();
+    expect(result.persistence).toBe("postgres");
+    expect(result.storage).toBe("postgres");
+    expect(result.sandboxStorage).toBe(false);
     expect(result.guard).toMatchObject({
       appliedToCardId: null,
       pendingUntilVirtualCardIssued: true,
@@ -336,7 +363,8 @@ describe("request_bounded_virtual_card", () => {
   });
 
   it("maps upstream failures without leaking credentials", async () => {
-    const store = new MemoryWebhookStore();
+    const store = createLiveTestStore();
+    const checkDatabase = stubReachableLiveDatabase();
     const failing = {
       createPayment: vi.fn(async () => {
         throw Object.assign(new Error("Vibed rejected the server API key"), {
@@ -348,6 +376,8 @@ describe("request_bounded_virtual_card", () => {
     } as unknown as McpVibedClient;
     const result = await requestBoundedVirtualCard(VALID_REQUEST, {
       store,
+      mode: "live",
+      checkDatabase,
       createVibedClient: () => failing,
     });
     expect(result).toMatchObject({
@@ -356,6 +386,114 @@ describe("request_bounded_virtual_card", () => {
       code: "unauthorized",
       upstreamStatus: 401,
       step: "vibed",
+    });
+  });
+
+  it("fails live card creation before calling Vibed when DATABASE_URL is missing", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    const vibed = createMockVibed();
+    const result = await requestBoundedVirtualCard(VALID_REQUEST, {
+      mode: "live",
+      createVibedClient: () => vibed.client,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "database_not_configured",
+      step: "database",
+    });
+    expect(result.message as string).toMatch(/DATABASE_URL/);
+    expect(result.message as string).toMatch(/no Vibed order was created/i);
+    expect(vibed.createPayment).not.toHaveBeenCalled();
+  });
+
+  it("fails live card creation before calling Vibed when Postgres is unreachable", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+    const checkDatabase = vi.fn(async () => false);
+    const vibed = createMockVibed();
+    const result = await requestBoundedVirtualCard(VALID_REQUEST, {
+      mode: "live",
+      checkDatabase,
+      createVibedClient: () => vibed.client,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "database_unreachable",
+      step: "database",
+    });
+    expect(result.message as string).toMatch(/reachable Postgres/i);
+    expect(result.message as string).toMatch(/no Vibed order was created/i);
+    expect(checkDatabase).toHaveBeenCalledTimes(1);
+    expect(vibed.createPayment).not.toHaveBeenCalled();
+  });
+
+  it("never uses the in-memory store for live card creation", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+    const checkDatabase = vi.fn(async () => true);
+    const vibed = createMockVibed();
+    const result = await requestBoundedVirtualCard(VALID_REQUEST, {
+      store: new MemoryWebhookStore(),
+      mode: "live",
+      checkDatabase,
+      createVibedClient: () => vibed.client,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: "database_memory_not_allowed",
+      step: "database",
+    });
+    expect(vibed.createPayment).not.toHaveBeenCalled();
+    expect(checkDatabase).not.toHaveBeenCalled();
+  });
+
+  it("does not cache a failed live Postgres probe", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+    const vibed = createMockVibed();
+    const checkDatabase = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false);
+
+    const first = await requestBoundedVirtualCard(VALID_REQUEST, {
+      store: createLiveTestStore(),
+      mode: "live",
+      checkDatabase,
+      createVibedClient: () => vibed.client,
+    });
+    const second = await requestBoundedVirtualCard(VALID_REQUEST, {
+      store: createLiveTestStore(),
+      mode: "live",
+      checkDatabase,
+      createVibedClient: () => vibed.client,
+    });
+    expect(first).toMatchObject({ ok: false, error: "database_unreachable" });
+    expect(second).toMatchObject({ ok: false, error: "database_unreachable" });
+    expect(checkDatabase).toHaveBeenCalledTimes(2);
+    expect(vibed.createPayment).not.toHaveBeenCalled();
+  });
+
+  it("succeeds in live mode only with reachable Postgres and labels it postgres", async () => {
+    const store = createLiveTestStore();
+    const checkDatabase = stubReachableLiveDatabase();
+    const vibed = createMockVibed();
+    const result = await requestBoundedVirtualCard(VALID_REQUEST, {
+      store,
+      mode: "live",
+      checkDatabase,
+      createVibedClient: () => vibed.client,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      mode: "live",
+      sandbox: false,
+      livemode: true,
+      cardId: "pp_bounded_card_1",
+      persistence: "postgres",
+      storage: "postgres",
+      sandboxStorage: false,
+    });
+    expect(result.persistenceFallback).toBeUndefined();
+    expect(await store.getCard("pp_bounded_card_1")).toMatchObject({
+      cardId: "pp_bounded_card_1",
     });
   });
 });
@@ -459,7 +597,8 @@ describe("quote_cross_chain_funding", () => {
 
 describe("get_spend_guard_status and freeze_virtual_card", () => {
   it("returns remaining caps, anti-fraud rules, freeze status, and recent audit verdicts", async () => {
-    const store = new MemoryWebhookStore();
+    const store = createLiveTestStore();
+    const checkDatabase = stubReachableLiveDatabase();
     const rules: GuardRules = {
       cumulativeCapUsd: 50,
       singleChargeLimitUsd: 10,
@@ -495,9 +634,11 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
 
     const result = await getSpendGuardStatus(
       { cardId: "pp_status_1" },
-      { store, now: () => T0 },
+      { store, mode: "live", checkDatabase, now: () => T0 },
     );
     expect(result.ok).toBe(true);
+    expect(result.persistence).toBe("postgres");
+    expect(result.storage).toBe("postgres");
     expect(result.frozen).toBe(false);
     expect(result.remainingCaps).toEqual({
       perTransactionUsd: 10,
@@ -523,13 +664,60 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
 
     const missing = await getSpendGuardStatus(
       { cardId: "pp_missing" },
-      { store, now: () => T0 },
+      { store, mode: "live", checkDatabase, now: () => T0 },
     );
     expect(missing).toMatchObject({ ok: false, error: "virtual_card_not_found" });
   });
 
-  it("freezes a virtual card through Vibed and persists frozen state plus audit rows", async () => {
+  it("never uses the in-memory store for live guard status", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
     const store = new MemoryWebhookStore();
+    await store.setRules("pp_status_memory", {
+      cumulativeCapUsd: 50,
+      singleChargeLimitUsd: 10,
+      dailyCapUsd: 20,
+    });
+    const checkDatabase = vi.fn(async () => true);
+    const result = await getSpendGuardStatus(
+      { cardId: "pp_status_memory" },
+      { store, mode: "live", checkDatabase, now: () => T0 },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: "database_memory_not_allowed",
+      step: "database",
+    });
+    expect(checkDatabase).not.toHaveBeenCalled();
+  });
+
+  it("fails live guard status when Postgres is not configured or unreachable", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    const unconfigured = await getSpendGuardStatus(
+      { cardId: "pp_missing" },
+      { mode: "live", now: () => T0 },
+    );
+    expect(unconfigured).toMatchObject({
+      ok: false,
+      error: "database_not_configured",
+      step: "database",
+    });
+
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+    const checkDatabase = vi.fn(async () => false);
+    const unreachable = await getSpendGuardStatus(
+      { cardId: "pp_missing" },
+      { mode: "live", checkDatabase, now: () => T0 },
+    );
+    expect(unreachable).toMatchObject({
+      ok: false,
+      error: "database_unreachable",
+      step: "database",
+    });
+  });
+
+  it("freezes a virtual card through Vibed and persists frozen state plus audit rows", async () => {
+    const store = createLiveTestStore();
+    const checkDatabase = stubReachableLiveDatabase();
     await store.setRules("pp_freeze_1", {
       cumulativeCapUsd: 50,
       singleChargeLimitUsd: 10,
@@ -541,6 +729,7 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
       {
         store,
         mode: "live",
+        checkDatabase,
         now: () => T0,
         newId: () => "freeze-id-1",
         createVibedClient: () => vibed.client,
@@ -554,6 +743,8 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
       status: "frozen",
       idempotencyKey: "mcp-freeze-freeze-id-1",
       persisted: true,
+      persistence: "postgres",
+      storage: "postgres",
     });
     expect(vibed.freezeCard).toHaveBeenCalledWith(
       "pp_freeze_1",
@@ -567,6 +758,37 @@ describe("get_spend_guard_status and freeze_virtual_card", () => {
       reasons: ["MCP_EMERGENCY_FREEZE"],
     });
     expect(await store.listFreezeAudit("pp_freeze_1")).toHaveLength(1);
+  });
+
+  it("still freezes through Vibed in live mode when Postgres is down", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+    const checkDatabase = vi.fn(async () => false);
+    const vibed = createMockVibed();
+    const result = await freezeVirtualCard(
+      { cardId: "pp_freeze_live_down" },
+      {
+        mode: "live",
+        checkDatabase,
+        now: () => T0,
+        newId: () => "freeze-down-id",
+        createVibedClient: () => vibed.client,
+      },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      cardId: "pp_freeze_live_down",
+      frozen: true,
+      status: "frozen",
+      persisted: false,
+      persistence: "postgres",
+      storage: "postgres",
+      sandboxStorage: false,
+    });
+    expect(result.persistenceError as string).toMatch(/reachable Postgres/i);
+    expect(vibed.freezeCard).toHaveBeenCalledWith(
+      "pp_freeze_live_down",
+      "mcp-freeze-freeze-down-id",
+    );
   });
 
   it("does not mark the card frozen locally when Vibed rejects the freeze", async () => {
@@ -625,6 +847,9 @@ describe("sandbox end-to-end path and memory fallback", () => {
       livemode: false,
       cardId: SANDBOX_CARD_ID,
       persistence: "memory",
+      storage: "sandbox_memory",
+      sandboxStorage: true,
+      storageLabel: "local in-memory sandbox storage",
       funding: {
         paymentId: "pay_sandbox_1",
         status: "completed",
@@ -738,14 +963,14 @@ describe("sandbox end-to-end path and memory fallback", () => {
     );
   });
 
-  it("falls back to the in-memory store with persistence: memory when Postgres is unreachable", async () => {
-    vi.stubEnv("DATABASE_URL", "postgres://user:pass@127.0.0.1:5432/unreachable");
-    const checkDatabase = vi.fn(async () => false);
+  it("always uses local in-memory sandbox storage and never probes or writes Postgres", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://user:pass@ep-test.neon.tech/neondb");
+    const checkDatabase = vi.fn(async () => true);
     const vibed = createMockVibed(SANDBOX_CREATED_PAYMENT);
 
     const created = await requestBoundedVirtualCard(SANDBOX_REQUEST, {
       mode: "sandbox",
-      newId: () => "fallback-id",
+      newId: () => "sandbox-storage-id",
       checkDatabase,
       createVibedClient: () => vibed.client,
     });
@@ -755,10 +980,13 @@ describe("sandbox end-to-end path and memory fallback", () => {
       sandbox: true,
       livemode: false,
       persistence: "memory",
-      persistenceFallback: true,
+      storage: "sandbox_memory",
+      sandboxStorage: true,
+      storageLabel: "local in-memory sandbox storage",
     });
+    expect(created.persistenceFallback).toBeUndefined();
     expect(JSON.stringify(created)).not.toContain("postgres://");
-    expect(checkDatabase).toHaveBeenCalledTimes(1);
+    expect(checkDatabase).not.toHaveBeenCalled();
 
     const status = await getSpendGuardStatus(
       { cardId: SANDBOX_CARD_ID },
@@ -769,16 +997,17 @@ describe("sandbox end-to-end path and memory fallback", () => {
       cardId: SANDBOX_CARD_ID,
       frozen: false,
       persistence: "memory",
-      persistenceFallback: true,
+      storage: "sandbox_memory",
+      sandboxStorage: true,
     });
-    expect(checkDatabase).toHaveBeenCalledTimes(1);
+    expect(checkDatabase).not.toHaveBeenCalled();
 
     const frozen = await freezeVirtualCard(
       { cardId: SANDBOX_CARD_ID },
       {
         mode: "sandbox",
         now: () => T0,
-        newId: () => "fallback-freeze-id",
+        newId: () => "sandbox-storage-freeze-id",
         checkDatabase,
         createVibedClient: () => vibed.client,
       },
@@ -789,8 +1018,10 @@ describe("sandbox end-to-end path and memory fallback", () => {
       frozen: true,
       persisted: true,
       persistence: "memory",
-      persistenceFallback: true,
+      storage: "sandbox_memory",
+      sandboxStorage: true,
     });
+    expect(checkDatabase).not.toHaveBeenCalled();
 
     const afterFreeze = await getSpendGuardStatus(
       { cardId: SANDBOX_CARD_ID },

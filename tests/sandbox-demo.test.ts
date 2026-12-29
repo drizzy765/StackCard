@@ -8,6 +8,7 @@ describe("sandbox demo", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
+    expect(body.storage).toBe("sandbox_memory");
     expect(body.note).toBe(
       "Sandbox run · simulated locally · no live keys · no funds moved.",
     );

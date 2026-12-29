@@ -7,7 +7,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { isValidNonZeroAddressForVm } from "@/lib/addresses";
-import { checkDatabaseConnection } from "@/lib/db";
+import {
+  DATABASE_PROBE_TIMEOUT_MS,
+  classifyDatabaseError,
+  probeDatabaseConnection,
+} from "@/lib/db";
 import {
   DEFAULT_MICRO_PROBE_THRESHOLD_USD,
   DEFAULT_VELOCITY_MAX_TX,
@@ -72,100 +76,220 @@ export type McpDependencies = {
   newId?: () => string;
   createRelayClient?: () => Pick<RelayClient, "quoteExactOutputDeposit">;
   createVibedClient?: (mode: VibedMode) => McpVibedClient;
-  /** Connectivity probe for Postgres fallback; defaults to checkDatabaseConnection. */
+  /** Connectivity probe for Postgres reachability; defaults to probeDatabaseConnection. */
   checkDatabase?: () => Promise<boolean>;
 };
 
-export type McpStoreResolution = {
-  store: WebhookStore;
-  persistence: "postgres" | "memory";
-  fallbackFromPostgres: boolean;
-};
+export type McpStoreResolution =
+  | {
+      ok: true;
+      store: WebhookStore;
+      persistence: "postgres" | "memory";
+      storage: "postgres" | "sandbox_memory";
+      sandboxStorage: boolean;
+      storageLabel: string;
+    }
+  | {
+      ok: false;
+      error:
+        | "database_not_configured"
+        | "database_unreachable"
+        | "database_memory_not_allowed";
+      step: "database";
+      reason: string;
+      databaseErrorType?: string;
+      message: string;
+    };
 
-const DATABASE_PROBE_TIMEOUT_MS = 5000;
+type OkMcpStoreResolution = Extract<McpStoreResolution, { ok: true }>;
 
 const mcpGlobal = globalThis as typeof globalThis & {
-  __stackcardMcpStore?: { key: string; resolution: McpStoreResolution };
+  __stackcardSandboxStore?: MemoryWebhookStore;
 };
 
-/** Test helper: clear the cached MCP store resolution. */
+/** Test helper: clear cached MCP sandbox storage. */
 export function resetMcpRuntimeStore(): void {
-  delete mcpGlobal.__stackcardMcpStore;
+  delete mcpGlobal.__stackcardSandboxStore;
 }
 
-async function databaseReachable(deps: McpDependencies): Promise<boolean> {
-  const check = deps.checkDatabase ?? checkDatabaseConnection;
-  try {
-    return await Promise.race([
-      check(),
-      new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), DATABASE_PROBE_TIMEOUT_MS);
-        if (typeof timer === "object" && "unref" in timer) {
-          timer.unref();
-        }
-      }),
-    ]);
-  } catch {
-    return false;
+type DatabaseProbeOutcome = {
+  ok: boolean;
+  errorType: string;
+  message?: string;
+};
+
+async function runDatabaseProbe(deps: McpDependencies): Promise<DatabaseProbeOutcome> {
+  if (deps.checkDatabase) {
+    const check = deps.checkDatabase;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcome = await Promise.race([
+        Promise.resolve()
+          .then(() => check())
+          .then(
+            (ok) => ({ kind: "value" as const, ok: Boolean(ok) }),
+            (error) => ({ kind: "error" as const, error }),
+          ),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          timer = setTimeout(
+            () => resolve({ kind: "timeout" }),
+            DATABASE_PROBE_TIMEOUT_MS,
+          );
+          if (typeof timer === "object" && "unref" in timer) {
+            timer.unref();
+          }
+        }),
+      ]);
+      if (outcome.kind === "timeout") {
+        return {
+          ok: false,
+          errorType: "timeout",
+          message: `Database probe timed out after ${DATABASE_PROBE_TIMEOUT_MS}ms`,
+        };
+      }
+      if (outcome.kind === "error") {
+        return {
+          ok: false,
+          errorType: classifyDatabaseError(outcome.error),
+          message: safeErrorMessage(outcome.error),
+        };
+      }
+      return outcome.ok
+        ? { ok: true, errorType: "ok" }
+        : { ok: false, errorType: "unreachable", message: "Database probe returned false" };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
+
+  const result = await probeDatabaseConnection(DATABASE_PROBE_TIMEOUT_MS);
+  return {
+    ok: result.ok,
+    errorType: result.errorType ?? (result.ok ? "ok" : "unknown"),
+    message: result.message,
+  };
+}
+
+/** Sandbox mode always uses process-local in-memory storage, never Postgres. */
+function sandboxStoreResolution(deps: McpDependencies): OkMcpStoreResolution {
+  if (deps.store && !(deps.store instanceof PostgresWebhookStore)) {
+    return {
+      ok: true,
+      store: deps.store,
+      persistence: "memory",
+      storage: "sandbox_memory",
+      sandboxStorage: true,
+      storageLabel: "local in-memory sandbox storage",
+    };
+  }
+  if (!mcpGlobal.__stackcardSandboxStore) {
+    mcpGlobal.__stackcardSandboxStore = new MemoryWebhookStore();
+  }
+  return {
+    ok: true,
+    store: mcpGlobal.__stackcardSandboxStore,
+    persistence: "memory",
+    storage: "sandbox_memory",
+    sandboxStorage: true,
+    storageLabel: "local in-memory sandbox storage",
+  };
 }
 
 /**
- * Resolve the store for MCP tools. When DATABASE_URL is configured but
- * unreachable, fall back to a process-local in-memory store instead of failing
- * the tool call, and report `persistence: "memory"` in the response.
+ * Live mode never falls back to memory and never caches a failed probe.
+ * Every call requires DATABASE_URL plus a successful reachability probe.
  */
-export async function resolveMcpStore(
-  deps: McpDependencies = {},
+async function liveStoreResolution(
+  deps: McpDependencies,
+  purpose: "request" | "status" | "freeze",
 ): Promise<McpStoreResolution> {
-  if (deps.store) {
+  const url = process.env.DATABASE_URL?.trim() ?? "";
+  if (!url) {
+    const message =
+      purpose === "request"
+        ? "Live mode requires DATABASE_URL to be configured; no Vibed order was created."
+        : purpose === "status"
+          ? "Live guard status requires a configured Postgres database (DATABASE_URL is not set); the in-memory store is never used for live cards."
+          : "Live persistence requires a configured Postgres database (DATABASE_URL is not set); the in-memory store is never used for live cards.";
     return {
-      store: deps.store,
-      persistence: deps.store instanceof MemoryWebhookStore ? "memory" : "postgres",
-      fallbackFromPostgres: false,
+      ok: false,
+      error: "database_not_configured",
+      step: "database",
+      reason: "not_configured",
+      message,
     };
   }
-  const url = process.env.DATABASE_URL?.trim() ?? "";
-  const key = url ? `postgres:${url}` : "memory";
-  const cached = mcpGlobal.__stackcardMcpStore;
-  if (cached && cached.key === key) {
-    return cached.resolution;
+  if (deps.store instanceof MemoryWebhookStore) {
+    const message =
+      purpose === "request"
+        ? "Live mode requires Postgres persistence and cannot use the in-memory store; no Vibed order was created."
+        : purpose === "status"
+          ? "Live guard status requires Postgres persistence and cannot use the in-memory store."
+          : "Live freeze persistence requires Postgres and cannot use the in-memory store.";
+    return {
+      ok: false,
+      error: "database_memory_not_allowed",
+      step: "database",
+      reason: "memory_not_allowed",
+      message,
+    };
   }
 
-  let resolution: McpStoreResolution;
-  if (!url) {
-    resolution = {
-      store: new MemoryWebhookStore(),
-      persistence: "memory",
-      fallbackFromPostgres: false,
-    };
-  } else if (await databaseReachable(deps)) {
-    resolution = {
-      store: new PostgresWebhookStore(url),
-      persistence: "postgres",
-      fallbackFromPostgres: false,
-    };
-  } else {
-    resolution = {
-      store: new MemoryWebhookStore(),
-      persistence: "memory",
-      fallbackFromPostgres: true,
+  const probe = await runDatabaseProbe(deps);
+  if (!probe.ok) {
+    const message =
+      purpose === "request"
+        ? `Live mode requires a reachable Postgres database; no Vibed order was created. Database probe failed: ${probe.errorType}.`
+        : purpose === "status"
+          ? `Live guard status requires a reachable Postgres database; the in-memory store is never used for live cards. Database probe failed: ${probe.errorType}.`
+          : `Live persistence requires a reachable Postgres database; the freeze is still applied through Vibed. Database probe failed: ${probe.errorType}.`;
+    return {
+      ok: false,
+      error: "database_unreachable",
+      step: "database",
+      reason: "unreachable",
+      databaseErrorType: probe.errorType,
+      message,
     };
   }
-  mcpGlobal.__stackcardMcpStore = { key, resolution };
-  return resolution;
+
+  return {
+    ok: true,
+    store: deps.store ?? new PostgresWebhookStore(url),
+    persistence: "postgres",
+    storage: "postgres",
+    sandboxStorage: false,
+    storageLabel: "Postgres",
+  };
 }
 
-function persistenceFields(resolution: McpStoreResolution): Record<string, unknown> {
+/** Resolve the store for MCP tools based on the explicit mode. */
+export async function resolveMcpStore(
+  deps: McpDependencies = {},
+  mode: VibedMode = deps.mode ?? resolveMcpMode(),
+): Promise<McpStoreResolution> {
+  if (mode === "sandbox") {
+    return sandboxStoreResolution(deps);
+  }
+  return liveStoreResolution(deps, "status");
+}
+
+function persistenceFields(resolution: OkMcpStoreResolution): Record<string, unknown> {
+  if (resolution.persistence === "memory") {
+    return {
+      persistence: "memory",
+      storage: resolution.storage,
+      sandboxStorage: true,
+      storageLabel: resolution.storageLabel,
+      persistenceNote:
+        "Sandbox mode uses local in-memory sandbox storage; test data never mixes with live Postgres data or /api/stats.",
+    };
+  }
   return {
-    persistence: resolution.persistence,
-    ...(resolution.fallbackFromPostgres
-      ? {
-          persistenceFallback: true,
-          persistenceNote:
-            "Postgres was configured but unreachable; using the in-memory store for this process.",
-        }
-      : {}),
+    persistence: "postgres",
+    storage: resolution.storage,
+    sandboxStorage: false,
+    storageLabel: resolution.storageLabel,
   };
 }
 
@@ -181,7 +305,9 @@ function redactSecrets(message: string): string {
       output = output.split(value).join("[redacted]");
     }
   }
-  output = output.replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-database-url]");
+  output = output
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-database-url]")
+    .replace(/https?:\/\/[^\s"']+/gi, "[redacted-url]");
   return output.length > 300 ? `${output.slice(0, 297)}...` : output;
 }
 
@@ -753,6 +879,15 @@ export async function requestBoundedVirtualCard(
     request.idempotencyKey ?? `mcp-bounded-virtual-card-${newId()}`;
   const upstreamStep = mode === "sandbox" ? "vibed_sandbox" : "vibed";
 
+  let liveResolution: OkMcpStoreResolution | null = null;
+  if (mode === "live") {
+    const resolved = await liveStoreResolution(deps, "request");
+    if (!resolved.ok) {
+      return { ...resolved, mode };
+    }
+    liveResolution = resolved;
+  }
+
   let client: McpVibedClient;
   try {
     client = deps.createVibedClient
@@ -844,7 +979,7 @@ export async function requestBoundedVirtualCard(
   }
 
   const rules = buildBoundedGuardRules(request);
-  const resolution = await resolveMcpStore(deps);
+  const resolution = liveResolution ?? sandboxStoreResolution(deps);
   const store = resolution.store;
   let persistenceOperation = "upsert_payment_intent";
 
@@ -882,6 +1017,7 @@ export async function requestBoundedVirtualCard(
       error: "persistence_failed",
       step: "database",
       databaseOperation: persistenceOperation,
+      ...persistenceFields(resolution),
       message: `Database persistence failed at ${persistenceOperation}: ${safeErrorMessage(error)}. Do not fund until resolved.`,
     };
   }
@@ -937,7 +1073,13 @@ export async function getSpendGuardStatus(
   }
   const { cardId, auditLimit } = validated.value;
   const mode = deps.mode ?? resolveMcpMode();
-  const resolution = await resolveMcpStore(deps);
+  const resolution =
+    mode === "sandbox"
+      ? sandboxStoreResolution(deps)
+      : await liveStoreResolution(deps, "status");
+  if (!resolution.ok) {
+    return { ...resolution, mode };
+  }
   const store = resolution.store;
   const now = deps.now ?? (() => Date.now());
 
@@ -1077,7 +1219,29 @@ export async function freezeVirtualCard(
     );
   }
 
-  const resolution = await resolveMcpStore(deps);
+  const resolution =
+    mode === "sandbox"
+      ? sandboxStoreResolution(deps)
+      : await liveStoreResolution(deps, "freeze");
+  if (!resolution.ok) {
+    return {
+      ok: true,
+      ...modeLabels(mode),
+      cardId,
+      persistence: "postgres",
+      storage: "postgres",
+      sandboxStorage: false,
+      storageLabel: "Postgres",
+      frozen: true,
+      status: safeString(upstream?.status) ?? "frozen",
+      idempotencyKey,
+      persisted: false,
+      persistenceError: resolution.message,
+      ...(resolution.databaseErrorType
+        ? { databaseErrorType: resolution.databaseErrorType }
+        : {}),
+    };
+  }
   const store = resolution.store;
   const createdAt = new Date(now()).toISOString();
   let persisted = true;
