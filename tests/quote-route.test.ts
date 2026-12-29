@@ -98,6 +98,7 @@ describe("POST /api/quote", () => {
       amount: "15340000",
       tradeType: "EXACT_OUTPUT",
       useDepositAddress: true,
+      strict: true,
       recipient: PAY_ADDRESS,
       refundTo: EVM_REFUND,
       user: EVM_REFUND,
@@ -351,6 +352,112 @@ describe("POST /api/quote", () => {
     expect(body.error).toBe("relay_bad_request");
     expect(body.upstreamCode).toBe("AMOUNT_TOO_HIGH");
     expect(body.message).toMatch(/quote limit/i);
+  });
+
+  it("maps the strict deposit address Relay error to a plain, actionable message", async () => {
+    installFetchMock(() =>
+      jsonResponse(
+        {
+          message: "EXACT_OUTPUT is only supported for strict deposit addresses",
+          errorCode: "BAD_REQUEST",
+        },
+        { status: 400 },
+      ),
+    );
+    const response = await quotePOST(
+      quoteRequest({
+        sourceChain: "ethereum",
+        payAddress: PAY_ADDRESS,
+        payAmountUsd: 36.1,
+        refundTo: EVM_REFUND,
+      }),
+    );
+    const body = await response.json();
+    expect(response.status).toBe(400);
+    expect(body.error).toBe("relay_strict_deposit_required");
+    expect(body.message).toMatch(/another refund address/i);
+    expect(body.message).toMatch(/another chain/i);
+    expect(body.message).toMatch(/Solana USDC directly/i);
+    expect(JSON.stringify(body)).not.toContain("EXACT_OUTPUT is only supported");
+  });
+
+  it("does not expose raw unknown Relay 400 messages", async () => {
+    installFetchMock(() =>
+      jsonResponse(
+        { message: "internal upstream detail should not reach the browser", errorCode: "SOMETHING_ODD" },
+        { status: 400 },
+      ),
+    );
+    const response = await quotePOST(
+      quoteRequest({
+        sourceChain: "base",
+        payAddress: PAY_ADDRESS,
+        payAmountUsd: 15.34,
+        refundTo: EVM_REFUND,
+      }),
+    );
+    const body = await response.json();
+    expect(response.status).toBe(400);
+    expect(body.error).toBe("relay_bad_request");
+    expect(JSON.stringify(body)).not.toContain("internal upstream detail");
+    expect(body.message).toMatch(/Solana USDC directly/i);
+  });
+
+  it("rejects a non-strict deposit address from Relay", async () => {
+    installFetchMock(() =>
+      jsonResponse({
+        ...RELAY_QUOTE_FIXTURE,
+        steps: [
+          {
+            ...RELAY_QUOTE_FIXTURE.steps[0],
+            depositAddress: {
+              address: "0xdeposit0000000000000000000000000000000001",
+              type: "open",
+            },
+          },
+        ],
+      }),
+    );
+    const response = await quotePOST(
+      quoteRequest({
+        sourceChain: "base",
+        payAddress: PAY_ADDRESS,
+        payAmountUsd: 15.34,
+        refundTo: EVM_REFUND,
+      }),
+    );
+    const body = await response.json();
+    expect(response.status).toBe(502);
+    expect(body.error).toBe("relay_invalid_quote");
+    expect(body.message).toMatch(/strict/);
+  });
+
+  it("rejects a quote that only has step.data.to and no real deposit address", async () => {
+    installFetchMock(() =>
+      jsonResponse({
+        ...RELAY_QUOTE_FIXTURE,
+        steps: [
+          {
+            id: "deposit",
+            status: "incomplete",
+            data: { to: "0xcalldatatarget00000000000000000000000001" },
+          },
+        ],
+      }),
+    );
+    const response = await quotePOST(
+      quoteRequest({
+        sourceChain: "base",
+        payAddress: PAY_ADDRESS,
+        payAmountUsd: 15.34,
+        refundTo: EVM_REFUND,
+      }),
+    );
+    const body = await response.json();
+    expect(response.status).toBe(502);
+    expect(body.error).toBe("relay_invalid_quote");
+    expect(body.message).toMatch(/deposit address/i);
+    expect(JSON.stringify(body)).not.toContain("0xcalldatatarget");
   });
 
   it("returns 503 relay_unconfigured without calling network when RELAY_API_KEY is missing", async () => {

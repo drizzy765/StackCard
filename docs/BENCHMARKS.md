@@ -25,7 +25,7 @@ Timings are CPU-local and exclude network, Postgres, and Vibed freeze RTT.
 
 - Endpoint: `https://api.relay.link/quote/v3`
 - Status: `ok` (`skip_reason: null`), `relay_api_key_configured: true`
-- Request: `trade_type: "EXACT_OUTPUT"`, destination chain `Solana`, destination currency `USDC`, `amount_usd: 15.34`, `amount_base_units: "15340000"`, `samples_per_chain: 3`
+- Request: `trade_type: "EXACT_OUTPUT"`, `strict: true`, destination chain `Solana`, destination currency `USDC`, `amount_usd: 15.34`, `amount_base_units: "15340000"`, `samples_per_chain: 3`
 - Chains requested: `base`, `arbitrum`, `polygon`, `ethereum`, `tron`, `bsc`, `gnosis`, `hyperliquid`
 - Fee methodology (exact string from JSON): `effective_bridge_fee_percent = (Relay source amountUsd - Relay exact output amountUsd) / exact output amountUsd * 100`
 

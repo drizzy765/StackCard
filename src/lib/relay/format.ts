@@ -72,6 +72,12 @@ export function mapRelayQuote(
   if (!depositAddress) {
     throw new Error("Relay quote did not return a deposit address");
   }
+  const depositAddressType = extractDepositAddressType(quote);
+  if (depositAddressType !== "strict") {
+    throw new Error(
+      `Relay quote deposit address type must be "strict", got ${depositAddressType ?? "missing"}`,
+    );
+  }
 
   const currencyIn = quote.details?.currencyIn;
   const currencyOut = quote.details?.currencyOut;
@@ -113,7 +119,7 @@ export function mapRelayQuote(
   return {
     requestId: asStringOrNull(quote.requestId),
     depositAddress,
-    depositAddressType: extractDepositAddressType(quote),
+    depositAddressType,
     source: {
       id: source.id,
       name: source.name,

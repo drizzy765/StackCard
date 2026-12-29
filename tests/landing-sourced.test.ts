@@ -64,6 +64,11 @@ describe("site footer", () => {
     expect(decoded).toContain("Share on X");
     expect(decoded).toContain("https://twitter.com/intent/tweet?text=");
     expect(decoded).toContain("https%3A%2F%2Fstackcard-one.vercel.app%2Ffund");
+    expect(decoded).toContain(
+      "Fund%20a%20Solana%20virtual%20card%20from%20any%20chain",
+    );
+    expect(decoded).not.toContain(["@", "stackcard"].join(""));
+    expect(decoded).not.toContain("%40stackcard");
     expect(decoded).toContain("https://github.com/drizzy765/StackCard");
     expect(decoded).toContain("GitHub");
     expect(decoded).not.toContain("Vote for StackCard");

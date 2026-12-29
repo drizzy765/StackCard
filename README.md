@@ -45,7 +45,7 @@ flowchart LR
 Zero-prepaid-balance flow:
 
 1. Backend calls Vibed `POST /api/v1/payments` and receives the exact `pay_amount` plus a one-time Solana USDC `pay_address`.
-2. For non-Solana sources, backend builds a Relay quote with `tradeType: "EXACT_OUTPUT"` and `useDepositAddress: true`, recipient = `pay_address`, destination = Solana USDC `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`.
+2. For non-Solana sources, backend builds a Relay quote with `tradeType: "EXACT_OUTPUT"`, `useDepositAddress: true`, and `strict: true`, recipient = `pay_address`, destination = Solana USDC `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`.
 3. User sends one transfer from any supported wallet or CEX.
 4. Solana USDC settles. Vibed fires `payment.completed`. The virtual card is issued and loaded.
 5. Later `card.transaction` webhooks run the Auto-Freeze Spend Guard.
@@ -315,7 +315,7 @@ Yes. `/sandbox` calls `POST /api/sandbox/demo`, a local in-memory Spend Guard de
 
 **How was it tested?**
 
-`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 235`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 244`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 
 **How do I use it from Claude?**
 

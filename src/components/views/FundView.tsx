@@ -12,7 +12,12 @@ import type {
   SourceChainId,
 } from "@/lib/api-types";
 import { validateRefundAddress } from "@/lib/addresses";
-import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
+import { apiErrorMessage, isClientApiError, stackcardApi } from "@/lib/client/api";
+import {
+  STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE,
+  isStrictDepositAddressError,
+  relayQuoteErrorMessage,
+} from "@/lib/relay/errors";
 import {
   FUNDING_CHAIN_OPTIONS,
   HIGH_FEE_WARNING_PERCENT,
@@ -51,6 +56,21 @@ type StepState = "done" | "active" | "pending" | "error";
 
 const AMOUNT_PRESETS = [10, 25, 50, 100];
 const E164_RE = /^\+[1-9]\d{7,14}$/;
+
+function quoteErrorMessage(error: unknown): string {
+  const message = apiErrorMessage(error);
+  if (isStrictDepositAddressError(message)) {
+    return STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE;
+  }
+  if (isClientApiError(error)) {
+    const mapped = relayQuoteErrorMessage({ code: error.code, message: error.message });
+    if (mapped) return mapped;
+  } else {
+    const mapped = relayQuoteErrorMessage({ message });
+    if (mapped) return mapped;
+  }
+  return message;
+}
 
 const FALLBACK_TIERS: Record<TierId, PricingTier> = {
   online: {
@@ -347,7 +367,7 @@ export function FundView() {
       });
       setQuote(result.quote);
     } catch (error) {
-      setQuoteError(apiErrorMessage(error));
+      setQuoteError(quoteErrorMessage(error));
     } finally {
       setQuoting(false);
     }

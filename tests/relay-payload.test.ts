@@ -9,9 +9,17 @@ import {
   SOLANA_USDC_MINT,
   SOURCE_CHAINS,
   buildExactOutputDepositQuote,
+  extractDepositAddress,
   validateExactOutputDepositQuote,
+  type RelayQuoteResponse,
   type SourceChainId,
 } from "@/lib/relay/client";
+import { mapRelayQuote } from "@/lib/relay/format";
+import {
+  RELAY_QUOTE_RETRY_MESSAGE,
+  STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE,
+  relayQuoteErrorMessage,
+} from "@/lib/relay/errors";
 
 const PAY_ADDRESS = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const PAY_AMOUNT_USDC = 15.35;
@@ -34,6 +42,7 @@ describe("Relay EXACT_OUTPUT deposit-address payload", () => {
 
     expect(payload.tradeType).toBe("EXACT_OUTPUT");
     expect(payload.useDepositAddress).toBe(true);
+    expect(payload.strict).toBe(true);
     expect(payload.originChainId).toBe(SOURCE_CHAINS.base.chainId);
     expect(payload.originCurrency).toBe(SOURCE_CHAINS.base.currencyAddress);
     expect(payload.destinationChainId).toBe(SOLANA_CHAIN_ID);
@@ -93,6 +102,83 @@ describe("Relay EXACT_OUTPUT deposit-address payload", () => {
     expect(() =>
       validateExactOutputDepositQuote({ ...payload, useDepositAddress: false }),
     ).toThrow(/useDepositAddress/);
+  });
+
+  it("requires strict: true on EXACT_OUTPUT deposit-address quotes", () => {
+    const payload = buildExactOutputDepositQuote({
+      sourceChain: "base",
+      recipient: PAY_ADDRESS,
+      payAmountUsd: PAY_AMOUNT_USDC,
+      refundTo: EVM_REFUND,
+    });
+    expect(payload.strict).toBe(true);
+    expect(() =>
+      validateExactOutputDepositQuote({ ...payload, strict: false }),
+    ).toThrow(/strict: true/);
+    expect(() =>
+      validateExactOutputDepositQuote({ ...payload, strict: undefined }),
+    ).toThrow(/strict: true/);
+  });
+
+  it("extractDepositAddress ignores step.data.to and only returns a real deposit address", () => {
+    const dataOnly = {
+      steps: [{ data: { to: "0xnotadepositaddress0000000000000000000001" } }],
+    } as RelayQuoteResponse;
+    expect(extractDepositAddress(dataOnly)).toBeNull();
+
+    const realAddress = {
+      steps: [
+        {
+          data: { to: "0xnotadepositaddress0000000000000000000001" },
+          depositAddress: {
+            address: "0xrealdeposit0000000000000000000000000001",
+            type: "strict",
+          },
+        },
+      ],
+    } as RelayQuoteResponse;
+    expect(extractDepositAddress(realAddress)).toBe(
+      "0xrealdeposit0000000000000000000000000001",
+    );
+  });
+
+  it("rejects quotes whose deposit address type is not strict", () => {
+    const quote = {
+      requestId: "relay_req_open",
+      steps: [
+        {
+          id: "deposit",
+          depositAddress: {
+            address: "0xdeposit0000000000000000000000000000000001",
+            type: "open",
+          },
+        },
+      ],
+    } as RelayQuoteResponse;
+    expect(() =>
+      mapRelayQuote(quote, {
+        sourceChain: "base",
+        payAddress: PAY_ADDRESS,
+        payAmountUsd: PAY_AMOUNT_USDC,
+      }),
+    ).toThrow(/strict/);
+
+    const missingType = {
+      ...quote,
+      steps: [
+        {
+          id: "deposit",
+          depositAddress: { address: "0xdeposit0000000000000000000000000000000001" },
+        },
+      ],
+    } as RelayQuoteResponse;
+    expect(() =>
+      mapRelayQuote(missingType, {
+        sourceChain: "base",
+        payAddress: PAY_ADDRESS,
+        payAmountUsd: PAY_AMOUNT_USDC,
+      }),
+    ).toThrow(/strict/);
   });
 
   it("rejects a destination that is not Solana USDC", () => {
@@ -206,6 +292,20 @@ describe("Relay EXACT_OUTPUT deposit-address payload", () => {
     expect(payload.refundTo).toBe(TRON_REFUND);
     expect(payload.user).toBe(TRON_REFUND);
     expect(() => validateExactOutputDepositQuote(payload)).not.toThrow();
+  });
+
+  it("maps raw Relay strict-deposit errors to a plain user-facing message", () => {
+    expect(
+      relayQuoteErrorMessage({
+        message: "EXACT_OUTPUT is only supported for strict deposit addresses",
+      }),
+    ).toBe(STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE);
+    expect(STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE).toMatch(/another refund address/i);
+    expect(STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE).toMatch(/another chain/i);
+    expect(STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE).toMatch(/Solana USDC directly/i);
+    expect(
+      relayQuoteErrorMessage({ code: "relay_upstream_failed", message: "raw detail" }),
+    ).toBe(RELAY_QUOTE_RETRY_MESSAGE);
   });
 
   it("validates explicit user addresses against the origin chain", () => {

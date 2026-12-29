@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import type { ApiErrorBody } from "@/lib/api-types";
-import { RelayApiError, RelayConfigError } from "@/lib/relay/errors";
+import {
+  RelayApiError,
+  RelayConfigError,
+  RELAY_QUOTE_RETRY_MESSAGE,
+  STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE,
+  isStrictDepositAddressError,
+} from "@/lib/relay/errors";
 import { VibedApiError, VibedConfigError } from "@/lib/vibed/errors";
 
 export type ErrorMapping = {
@@ -211,12 +217,18 @@ export function mapRelayError(error: unknown): ErrorMapping {
       return buildError(502, "relay_unreachable", "Relay API is unreachable. Try again shortly.");
     }
     if (error.status === 400) {
+      if (isStrictDepositAddressError(error.upstreamMessage)) {
+        return buildError(
+          400,
+          "relay_strict_deposit_required",
+          STRICT_DEPOSIT_QUOTE_ERROR_MESSAGE,
+          extra,
+        );
+      }
       return buildError(
         400,
         "relay_bad_request",
-        RELAY_4XX_MESSAGES[error.code] ??
-          error.upstreamMessage ??
-          "Relay rejected the quote request.",
+        RELAY_4XX_MESSAGES[error.code] ?? RELAY_QUOTE_RETRY_MESSAGE,
         extra,
       );
     }
@@ -232,7 +244,7 @@ export function mapRelayError(error: unknown): ErrorMapping {
       return buildError(
         502,
         "relay_forbidden",
-        error.upstreamMessage ?? "Relay refused the request.",
+        RELAY_QUOTE_RETRY_MESSAGE,
         extra,
       );
     }
@@ -257,7 +269,7 @@ export function mapRelayError(error: unknown): ErrorMapping {
     return buildError(
       502,
       "relay_upstream_failed",
-      error.upstreamMessage ?? "Relay request failed. Try again shortly.",
+      "Relay request failed. Try again shortly.",
       extra,
     );
   }

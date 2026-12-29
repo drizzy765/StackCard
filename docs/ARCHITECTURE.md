@@ -19,7 +19,7 @@ flowchart LR
 
 Flow notes (from code):
 
-- `/fund` creates the Vibed payment order first (`POST /api/cards/payment` → Vibed `POST /api/v1/payments`) and receives the Solana USDC `pay_address`. For non-Solana chains it then calls `POST /api/quote`, which asks Relay `POST /quote/v3` for an `EXACT_OUTPUT` deposit-address quote with `recipient = pay_address` and a valid non-zero origin-chain `refundTo`.
+- `/fund` creates the Vibed payment order first (`POST /api/cards/payment` → Vibed `POST /api/v1/payments`) and receives the Solana USDC `pay_address`. For non-Solana chains it then calls `POST /api/quote`, which asks Relay `POST /quote/v3` for a strict (`strict: true`) `EXACT_OUTPUT` deposit-address quote with `recipient = pay_address` and a valid non-zero origin-chain `refundTo`; quotes whose deposit address type is not `strict` are rejected.
 - Solana USDC direct skips Relay and pays the Vibed `pay_address` directly.
 - Vibed posts events to `POST /api/webhooks/vibed`. The raw body is verified against `X-Vibed-Signature` with HMAC-SHA256 before the event is parsed; event ids are claimed through `webhook_events.event_id` for replay dedup.
 - `payment.completed` / `card.issued` create or update the stored virtual card and apply any pending guard rules under `pending_card_guards`.

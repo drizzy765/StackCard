@@ -429,6 +429,32 @@ describe("quote_cross_chain_funding", () => {
     expect(result.message as string).toMatch(/Solana USDC pay_address/i);
     expect(quoteExactOutputDeposit).not.toHaveBeenCalled();
   });
+
+  it("rejects Relay quote responses whose deposit address type is not strict", async () => {
+    const quoteExactOutputDeposit = vi.fn(async () => ({
+      ...QUOTE_FIXTURE,
+      steps: [
+        {
+          ...QUOTE_FIXTURE.steps![0]!,
+          depositAddress: {
+            address: "0xdepositmcp0000000000000000000000000001",
+            type: "open",
+          },
+        },
+      ],
+    }));
+    const result = await quoteCrossChainFunding(
+      {
+        sourceChain: "base",
+        payAddress: PAY_ADDRESS,
+        refundTo: REFUND_BASE,
+        payAmountUsd: 15.34,
+      },
+      { createRelayClient: () => ({ quoteExactOutputDeposit }) },
+    );
+    expect(result).toMatchObject({ ok: false, error: "invalid_quote_response" });
+    expect(result.message as string).toMatch(/strict/);
+  });
 });
 
 describe("get_spend_guard_status and freeze_virtual_card", () => {
