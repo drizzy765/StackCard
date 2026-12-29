@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
 import { evaluateSpendGuard } from "@/lib/guard/engine";
 import { DEFAULT_GUARD_RULES } from "@/lib/guard/rules";
-import { getRuntimeWebhookStore } from "@/lib/webhooks/store";
+import { MemoryWebhookStore } from "@/lib/webhooks/store";
 
 export const runtime = "nodejs";
 
 /**
  * Local sandbox demo helper. Uses in-memory state only and never touches
- * live credentials or moves funds.
+ * live credentials, Postgres, or funds.
  */
 export async function POST() {
-  const store = getRuntimeWebhookStore();
+  const store = new MemoryWebhookStore();
   const cardId = "pp_test_sandbox_demo";
   const rules = {
     cumulativeCapUsd: DEFAULT_GUARD_RULES.cumulativeCapUsd,
@@ -46,6 +46,7 @@ export async function POST() {
   return NextResponse.json({
     mode: "sandbox",
     livemode: false,
+    storage: "sandbox_memory",
     demo: "runaway_cursor_gpu_overage",
     charge_usd: 120,
     limits: {

@@ -18,7 +18,7 @@ describe("GET /api/stats", () => {
     });
   });
 
-  it("returns real SELECT COUNT values from Postgres", async () => {
+  it("returns real SELECT COUNT values from Postgres with live-only card filters", async () => {
     vi.resetModules();
     vi.doMock("@/lib/db", () => {
       const counts = [4, 11, 2];
@@ -27,9 +27,44 @@ describe("GET /api/stats", () => {
         isDatabaseConfigured: () => true,
         getDb: () => ({
           select: () => {
-            const value = counts[call] ?? 0;
+            const index = call;
             call += 1;
-            return { from: async () => [{ count: value }] };
+            const result = [{ count: counts[index] ?? 0 }];
+            if (index === 0) {
+              // cardsIssued must apply the mode = "live" filter.
+              return {
+                from: () => ({
+                  where: async (condition: unknown) => {
+                    expect(condition).toBeDefined();
+                    return result;
+                  },
+                }),
+              };
+            }
+            if (index === 2) {
+              // autoFreezes must join cards and apply the same live filter.
+              return {
+                from: () => ({
+                  innerJoin: (_table: unknown, on: unknown) => {
+                    expect(on).toBeDefined();
+                    return {
+                      where: async (condition: unknown) => {
+                        expect(condition).toBeDefined();
+                        return result;
+                      },
+                    };
+                  },
+                }),
+              };
+            }
+            return {
+              from: () => ({
+                then: (
+                  resolve: (value: unknown) => void,
+                  reject: (reason: unknown) => void,
+                ) => Promise.resolve(result).then(resolve, reject),
+              }),
+            };
           },
         }),
       };

@@ -205,7 +205,7 @@ Timings are CPU-local and exclude network, Postgres, and Vibed freeze RTT. Full 
 | `get_spend_guard_status` | Remaining caps, active anti-fraud rules, freeze status, and recent audit verdicts for a virtual card. |
 | `freeze_virtual_card` | Emergency kill switch: freezes the virtual card through Vibed and records the audit row. |
 
-Run it locally with `npm run --silent mcp`. The `--silent` flag keeps npm's startup banner off stdout so it does not corrupt the JSON-RPC stream. The server reads `RELAY_API_KEY`, `VIBED_LIVE_API_KEY` (or `VIBED_TEST_API_KEY` with `STACKCARD_MCP_MODE=sandbox`), and `DATABASE_URL` from the process environment or a local `.env`; values are never logged or returned by tools. With `DATABASE_URL` set, Spend Guard rules and status are shared with the Next.js app through Neon Postgres; without it the MCP server uses an in-memory store.
+Run it locally with `npm run --silent mcp`. The `--silent` flag keeps npm's startup banner off stdout so it does not corrupt the JSON-RPC stream. The server reads `RELAY_API_KEY`, `VIBED_LIVE_API_KEY` (or `VIBED_TEST_API_KEY` with `STACKCARD_MCP_MODE=sandbox`), and `DATABASE_URL` from the process environment or a local `.env`; values are never logged or returned by tools. Live mode requires `DATABASE_URL` to be configured and reachable: `request_bounded_virtual_card` and `get_spend_guard_status` fail closed with a database error instead of using memory, and a failed probe is not cached. `freeze_virtual_card` still freezes through Vibed when Postgres is down and reports `persisted: false`. Sandbox mode always uses local in-memory sandbox storage (`storage: "sandbox_memory"`), so test cards never mix with live data or `/api/stats`.
 
 ### Claude Code
 
@@ -253,7 +253,7 @@ Set `STACKCARD_MCP_MODE=live` (or omit it) only when you intend the agent to cre
 
 ## Claude Desktop MCP proof
 
-Eight screenshots from Claude Desktop on Windows. Screenshots 1–4 show the plugins menu, tool list, and schema refusals. Screenshots 5–7 ran in Vibed sandbox mode (`STACKCARD_MCP_MODE=sandbox`, `livemode: false`) with the guard state held in memory because the database was unreachable: they create a bounded test card, read its Spend Guard status, and freeze it. Screenshot 8 is a separate live Relay quote from Base using test addresses; Vibed sandbox returns a placeholder pay address, so the quote is separate from the sandbox card, and no funds were sent.
+Eight screenshots from Claude Desktop on Windows. Screenshots 1–4 show the plugins menu, tool list, and schema refusals. Screenshots 5–7 ran in Vibed sandbox mode (`STACKCARD_MCP_MODE=sandbox`, `livemode: false`) using local in-memory sandbox storage: they create a bounded test card, read its Spend Guard status, and freeze it. Screenshot 8 is a separate live Relay quote from Base using test addresses; Vibed sandbox returns a placeholder pay address, so the quote is separate from the sandbox card, and no funds were sent.
 
 > **Warning:** Do not send funds to the deposit address shown in screenshot 8. It is a quote-only demo with test addresses.
 
@@ -275,7 +275,7 @@ Eight screenshots from Claude Desktop on Windows. Screenshots 1–4 show the plu
 
 ![Claude Desktop shows a Vibed sandbox bounded virtual card created with a card ID and test pay address, and no card number or CVV](docs/assets/mcp-proof-5.png)
 
-*5. Vibed sandbox mode: `request_bounded_virtual_card` creates a bounded test card (`livemode: false`, held in memory because the database is unreachable) and returns the card ID and sandbox pay address, never a card number or CVV.*
+*5. Vibed sandbox mode: `request_bounded_virtual_card` creates a bounded test card (`livemode: false`, stored in local in-memory sandbox storage) and returns the card ID and sandbox pay address, never a card number or CVV.*
 
 ![Claude Desktop shows Spend Guard status for the sandbox test card with per-transaction, daily, and lifetime remaining caps and anti-fraud rules](docs/assets/mcp-proof-6.png)
 
@@ -321,7 +321,7 @@ Yes. `/sandbox` calls `POST /api/sandbox/demo`, a local in-memory Spend Guard de
 
 **How was it tested?**
 
-`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 244`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+`npm test` runs the Vitest route, webhook, guard, MCP, benchmark-page, and copy tests and writes [`tests.json`](./tests.json); the latest file records `count: 252`, `command: "npm test"`, `date: "2026-12-29"`. `npm run benchmark` runs Part A live Relay quotes and Part B 1,000 labeled cases / 1,649 webhook deliveries through the real HMAC verifier and Spend Guard; [`benchmarks/latest.json`](./benchmarks/latest.json) reports `fraud_auto_freeze_rate_percent: 100`, `benign_false_freeze_rate_percent: 0`, and end-to-end decision latency p50 `0.1279 ms`, p95 `0.4904 ms`, p99 `1.9144 ms` (n=1649). Local verification commands are `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 
 **How do I use it from Claude?**
 

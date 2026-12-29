@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getDb, isDatabaseConfigured } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 
@@ -34,9 +34,16 @@ export async function getSiteStats(): Promise<SiteStats> {
   try {
     const db = getDb();
     const [cardRows, eventRows, freezeRows] = await Promise.all([
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.cards),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.cards)
+        .where(eq(schema.cards.mode, "live")),
       db.select({ count: sql<number>`count(*)::int` }).from(schema.webhookEvents),
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.freezeAuditLogs),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(schema.freezeAuditLogs)
+        .innerJoin(schema.cards, eq(schema.freezeAuditLogs.cardId, schema.cards.id))
+        .where(eq(schema.cards.mode, "live")),
     ]);
     return {
       cardsIssued: toCount(cardRows[0]?.count),
