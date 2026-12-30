@@ -792,7 +792,8 @@ export function FundView() {
                 <code className="mono">payment.completed</code>.
               </li>
               <li>
-                <strong>A tripped rule</strong> → freezes the virtual card instantly.
+                <strong>A tripped rule</strong> → the virtual card is frozen right after the
+                charge that trips a rule, so the next charges are blocked.
               </li>
             </ul>
           </section>

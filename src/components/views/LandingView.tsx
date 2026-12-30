@@ -7,7 +7,13 @@ import { landingVerifiedStats } from "@/lib/benchmarks-view";
 import { apiErrorMessage, stackcardApi } from "@/lib/client/api";
 import { formatUsd } from "@/lib/display";
 import { standardFirstLoadLabel } from "@/lib/pricing-rules";
-import { HERO_PROOF_STATS, SAMPLE_AUDIT_ROWS, landingLiveStats, relayEtaLabel } from "@/lib/site-stats";
+import {
+  HERO_PROOF_LINE,
+  HERO_PROOF_STATS,
+  SAMPLE_AUDIT_ROWS,
+  landingLiveStats,
+  relayEtaLabel,
+} from "@/lib/site-stats";
 import { VirtualCard } from "@/components/VirtualCard";
 import {
   IconArrowRight,
@@ -89,19 +95,19 @@ export function LandingView() {
         <div className="hero-copy">
           <span className="hero-eyebrow">
             <span className="status-dot status-dot-gold" aria-hidden="true" />
-            Solana USDC settlement · Vibed virtual cards
+            Solana USDC · fund from 8 chains
           </span>
           <h1 className="hero-title">
-            The Solana virtual card that{" "}
-            <span className="gold-accent">freezes itself.</span>
+            The virtual card that <span className="gold-accent">freezes itself.</span>
           </h1>
           <p className="hero-sub">
-            Fund it from 8 chains in one transfer, and it freezes automatically on card-testing
-            charges, unknown merchants, rapid bursts or overspending.
+            Pay with USDC or USDT from the chain you already hold. If a charge looks like card
+            testing, a stranger, a burst or overspending, Spend Guard freezes the card and tells
+            you why.
           </p>
           <div className="hero-actions">
             <Link href="/fund" className="btn btn-gold btn-lg">
-              Issue Virtual Card
+              Get a virtual card
               <IconArrowRight width={16} height={16} />
             </Link>
             <button
@@ -109,21 +115,12 @@ export function LandingView() {
               className="btn btn-outline btn-lg"
               onClick={() => setDemoOpen(true)}
             >
-              Watch the 50s demo
+              Watch it freeze in 50 seconds
             </button>
-            <Link href="/sandbox" className="btn btn-ghost btn-lg">
-              Try Zero-Cost Sandbox
+            <Link href="/sandbox" className="text-link hero-sandbox-link">
+              Try it free — no card, no money
             </Link>
           </div>
-          <dl className="proof-metrics" aria-label="Proof metrics">
-            {HERO_PROOF_STATS.map((stat) => (
-              <div className="proof-metric" key={stat.label}>
-                <dt>{stat.label}</dt>
-                <dd className="mono">{stat.value}</dd>
-                <span className="proof-metric-source mono">{stat.source}</span>
-              </div>
-            ))}
-          </dl>
         </div>
 
         <div className="hero-visual">
@@ -134,12 +131,10 @@ export function LandingView() {
             {`Relay quote ETA ${relayEtaLabel}`}
           </span>
           <VirtualCard showBalance={false} />
-          <span className="telemetry-pill telemetry-pill-bottom">
-            <IconShield width={14} height={14} />
-            Spend Guard · HMAC-SHA256
-          </span>
         </div>
       </section>
+
+      <p className="hero-proof-line">{HERO_PROOF_LINE}</p>
 
       <section className="chains-strip" aria-label="Supported funding chains">
         <span className="chains-label">FUND FROM</span>
@@ -204,6 +199,16 @@ export function LandingView() {
           <IconArrowRight width={14} height={14} />
         </Link>
       </section>
+
+      <dl className="proof-metrics" aria-label="Proof metrics">
+        {HERO_PROOF_STATS.map((stat) => (
+          <div className="proof-metric" key={stat.label}>
+            <dt>{stat.label}</dt>
+            <dd className="mono">{stat.value}</dd>
+            <span className="proof-metric-source mono">{stat.source}</span>
+          </div>
+        ))}
+      </dl>
 
       <section className="landing-section" id="tiers">
         <div className="section-head">
@@ -436,7 +441,7 @@ export function LandingView() {
             <div>
               <span className="section-kicker">Demo</span>
               <h2 id="demo-video-title" className="modal-title">
-                Watch the 50s demo
+                Watch it freeze in 50 seconds
               </h2>
             </div>
             <button
@@ -453,7 +458,8 @@ export function LandingView() {
             controls
             preload="none"
             playsInline
-            src="/stackcard-ad.mp4"
+            poster="/stackcard-ad-poster.jpg"
+            src="/stackcard-ad-web.mp4"
           >
             Your browser does not support the video tag.
           </video>

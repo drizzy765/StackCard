@@ -165,7 +165,7 @@ describe("sandbox demo", () => {
     expect(secondCookie).toContain(`stackcard_sandbox_visitor=${cookieValue}`);
   });
 
-  it("builds scenario-specific Share on X text with no @handle", async () => {
+  it("builds scenario-specific Share this freeze on X text with only the site link", async () => {
     const response = await sandboxDemoPOST(
       demoRequest({ scenario: "merchant_drift" }),
     );
@@ -175,6 +175,8 @@ describe("sandbox demo", () => {
     expect(text).toContain("Merchant drift");
     expect(text).toContain("DeepSeek");
     expect(text).not.toContain(["@", "stackcard"].join(""));
+    expect(text).toContain("https://stackcard-one.vercel.app/sandbox");
+    expect(text.match(/https?:\/\//g)).toHaveLength(1);
     const url = sandboxShareUrl(body, verdict);
     expect(url).toContain("https://twitter.com/intent/tweet?text=");
     expect(url).toContain("stackcard-one.vercel.app%2Fsandbox");
