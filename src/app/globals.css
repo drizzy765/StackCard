@@ -123,7 +123,7 @@ code {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
 }
 
 .brand {
@@ -149,7 +149,7 @@ code {
   display: flex;
   align-items: center;
   height: var(--nav-height);
-  gap: 4px;
+  gap: 2px;
   justify-self: center;
 }
 
@@ -158,9 +158,9 @@ code {
   display: inline-flex;
   align-items: center;
   height: var(--nav-height);
-  padding: 0 14px;
+  padding: 0 7px;
   color: var(--slate-muted);
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
@@ -178,8 +178,8 @@ code {
 .nav-link::after {
   content: "";
   position: absolute;
-  left: 14px;
-  right: 14px;
+  left: 7px;
+  right: 7px;
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
@@ -197,7 +197,22 @@ code {
   justify-self: end;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
+}
+
+.nav-actions .nav-vote-link {
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.nav-actions .network-pill {
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.nav-actions .btn-gold.btn-nav {
+  padding: 0 11px;
+  font-size: 12px;
 }
 
 .network-pill,
@@ -983,8 +998,22 @@ code {
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   padding-top: 4px;
+}
+
+.hero-sandbox-link {
+  min-height: 46px;
+  padding: 0 4px;
+  font-size: 13px;
+}
+
+.hero-proof-line {
+  margin: 0 0 22px;
+  color: var(--slate-muted);
+  font-size: 13px;
+  line-height: 1.58;
 }
 
 .proof-metrics {
@@ -3219,6 +3248,16 @@ code {
   flex-wrap: wrap;
 }
 
+.sandbox-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sandbox-vote-note {
+  margin: -4px 0 0;
+}
+
 .sandbox-scenarios {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4277,7 +4316,13 @@ code {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1280px) {
+  .nav-actions .network-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 1120px) {
   .nav-inner {
     grid-template-columns: 1fr auto;
     padding: 0 18px;
@@ -4309,6 +4354,10 @@ code {
   .nav-actions .network-pill,
   .nav-actions .btn-nav {
     display: none;
+  }
+
+  .hero-actions {
+    align-items: flex-start;
   }
 
   .page-head {

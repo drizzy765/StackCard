@@ -10,6 +10,7 @@ import {
   type SandboxScenarioId,
 } from "@/lib/sandbox-scenarios";
 import type { GuardReason, GuardRules } from "@/lib/guard/engine";
+import { SITE_URL, VOTE_URL } from "@/lib/site-links";
 
 type DemoDecision = {
   action: string;
@@ -35,7 +36,7 @@ export type DemoResult = {
   storage?: string;
 };
 
-const SANDBOX_SHARE_URL = "https://stackcard-one.vercel.app/sandbox";
+const SANDBOX_SHARE_URL = `${SITE_URL}/sandbox`;
 
 function formatWholeUsd(value: number): string {
   return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
@@ -104,13 +105,13 @@ export function sandboxShareText(result: DemoResult, verdict: string | null): st
   const option = SANDBOX_SCENARIOS.find((item) => item.id === result.scenario);
   const label = option?.title ?? result.title ?? "Spend Guard";
   const detail = verdict ?? "Spend Guard evaluated the charges.";
-  return `StackCard sandbox · ${label}: ${detail}`;
+  return `StackCard sandbox · ${label}: ${detail} ${SANDBOX_SHARE_URL}`;
 }
 
 export function sandboxShareUrl(result: DemoResult, verdict: string | null): string {
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(
     sandboxShareText(result, verdict),
-  )}&url=${encodeURIComponent(SANDBOX_SHARE_URL)}`;
+  )}`;
 }
 
 export default function SandboxPage() {
@@ -222,15 +223,28 @@ export default function SandboxPage() {
                 >
                   {result.frozen ? "Virtual card frozen" : "Allowed"}
                 </span>
-                <a
-                  className="btn btn-sm btn-outline"
-                  href={sandboxShareUrl(result, verdict)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Share on X
-                </a>
+                <div className="sandbox-result-actions">
+                  <a
+                    className="btn btn-sm btn-outline"
+                    href={sandboxShareUrl(result, verdict)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Share this freeze on X
+                  </a>
+                  <a
+                    className="btn btn-sm btn-outline"
+                    href={VOTE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Vote for StackCard
+                  </a>
+                </div>
               </div>
+              <p className="field-hint sandbox-vote-note">
+                Sign in, find StackCard, tap vote
+              </p>
 
               {verdict ? <p className="sandbox-verdict">{verdict}</p> : null}
 

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { BrandMark, IconArrowRight, IconClose, IconMenu } from "@/components/icons";
 import { SessionProvider } from "@/components/session";
+import { SITE_URL, VOTE_URL } from "@/lib/site-links";
 
 const NAV_LINKS = [
   { href: "/fund", label: "Fund & Issue" },
@@ -15,7 +16,6 @@ const NAV_LINKS = [
   { href: "/mcp", label: "Agents / MCP" },
 ];
 
-const SITE_URL = "https://stackcard-one.vercel.app";
 const SHARE_TEXT =
   "The Solana virtual card that freezes itself. Fund it from 8 chains in one transfer; it freezes automatically on card-testing charges, unknown merchants, rapid bursts or overspending.";
 const GITHUB_URL = "https://github.com/drizzy765/StackCard";
@@ -27,7 +27,7 @@ function Chrome({ children }: { children: ReactNode }) {
     pathname && pathname !== "/" ? `${SITE_URL}${pathname}` : `${SITE_URL}/`;
   const [shareUrl, setShareUrl] = useState(pathShareUrl);
   const isSandbox = Boolean(pathname?.startsWith("/sandbox"));
-  const voteUrl = process.env.NEXT_PUBLIC_VOTE_URL?.trim();
+  const voteUrl = process.env.NEXT_PUBLIC_VOTE_URL?.trim() || VOTE_URL;
 
   useEffect(() => {
     setMenuOpen(false);
@@ -79,6 +79,14 @@ function Chrome({ children }: { children: ReactNode }) {
           </nav>
 
           <div className="nav-actions">
+            <a
+              href={voteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-outline btn-nav nav-vote-link"
+            >
+              Vote for StackCard
+            </a>
             {isSandbox ? (
               <span className="sandbox-badge">
                 <span className="status-dot status-dot-amber" aria-hidden="true" />
@@ -88,7 +96,7 @@ function Chrome({ children }: { children: ReactNode }) {
               <>
                 <span className="network-pill">
                   <span className="status-dot status-dot-emerald" aria-hidden="true" />
-                  Solana Mainnet
+                  Relay quotes live · Vibed sandbox
                 </span>
                 <Link href="/fund" className="btn btn-gold btn-nav">
                   Issue Virtual Card
@@ -141,7 +149,7 @@ function Chrome({ children }: { children: ReactNode }) {
                 <>
                   <span className="network-pill sandbox-badge-drawer">
                     <span className="status-dot status-dot-emerald" aria-hidden="true" />
-                    Solana Mainnet
+                    Relay quotes live · Vibed sandbox
                   </span>
                   <Link
                     href="/fund"
@@ -153,6 +161,15 @@ function Chrome({ children }: { children: ReactNode }) {
                   </Link>
                 </>
               )}
+              <a
+                href={voteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-outline btn-block"
+                onClick={() => setMenuOpen(false)}
+              >
+                Vote for StackCard
+              </a>
             </div>
           </>
         ) : null}

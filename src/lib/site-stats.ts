@@ -1,6 +1,11 @@
 import latest from "../../benchmarks/latest.json";
 import tests from "../../tests.json";
 import type { StatsResponse } from "@/lib/api-types";
+import {
+  benignFalseFreezeCounts,
+  formatCount,
+  fraudAutoFreezeCounts,
+} from "@/lib/benchmarks-view";
 
 const relayEtas = [
   ...new Set(
@@ -13,6 +18,16 @@ const relayEtas = [
 /** Sourced relay ETA label, e.g. "~1 s", derived from benchmarks/latest.json. */
 export const relayEtaLabel =
   relayEtas.length > 0 ? relayEtas.map((seconds) => `~${seconds} s`).join(" / ") : "—";
+
+export const HERO_PROOF_LINE = `Spend Guard froze ${formatCount(
+  fraudAutoFreezeCounts.frozen,
+  fraudAutoFreezeCounts.total,
+)} simulated fraud charges and ${formatCount(
+  benignFalseFreezeCounts.falseFreezes,
+  benignFalseFreezeCounts.total,
+)} normal ones · ${latest.part_a.summary.chains_verified}/${
+  latest.part_a.summary.chains_total
+} chains quote live · AI agents get capped cards through MCP without seeing the card number.`;
 
 export const HERO_PROOF_STATS = [
   {
@@ -43,7 +58,7 @@ export function landingLiveStats(stats: StatsResponse): LandingLiveStat[] {
   return [
     {
       key: "sandboxVisitors" as const,
-      label: "People who tried the sandbox",
+      label: "Sandbox tries",
       value: stats.sandboxVisitors,
     },
     {

@@ -12,7 +12,7 @@ The Solana virtual card that freezes itself. StackCard converts off-Solana stabl
 
 ## Proof
 
-| [![Landing page: "The Solana virtual card that freezes itself." hero with "Watch the 50s demo" button, sample virtual card, proof metrics, funding chains, and the Verified strip](docs/assets/ui-landing.png)](docs/assets/ui-landing.png) | [![Fund & Issue: origin-chain tiles labeled "Est. fee 0.17% on a $15.34 quote" beside the Live Relay quote panel](docs/assets/ui-fund.png)](docs/assets/ui-fund.png) |
+| [![Landing page: "The virtual card that freezes itself." hero with "Get a virtual card" and "Watch it freeze in 50 seconds" buttons, proof line, sample virtual card, funding chains, and the Verified strip](docs/assets/ui-landing.png)](docs/assets/ui-landing.png) | [![Fund & Issue: origin-chain tiles labeled "Est. fee 0.17% on a $15.34 quote" beside the Live Relay quote panel](docs/assets/ui-fund.png)](docs/assets/ui-fund.png) |
 |:---:|:---:|
 | [![Spend Guard: active anti-fraud rules panel with micro-probe threshold, single-merchant lock, velocity burst breaker, and reason codes](docs/assets/ui-guard.png)](docs/assets/ui-guard.png) | [![Benchmarks: live 8-chain Relay v3 onboarding summary showing 8/8 chains verified, 24/24 samples, and quote latency percentiles](docs/assets/ui-benchmarks.png)](docs/assets/ui-benchmarks.png) |
 
@@ -56,7 +56,7 @@ Solana USDC direct skips Relay and pays `pay_address` itself.
 
 | Vibed criterion | What judges should inspect | Proof |
 |---|---|---|
-| Real users and usage | Live product at https://stackcard-one.vercel.app and live counters from Postgres | `/` live stats strip, `GET /api/stats`, `/guard` audit log, GitHub repository |
+| Real users and usage | Live product at https://stackcard-one.vercel.app; live counters count live-mode virtual cards issued, auto-freeze audit rows on those live cards, and distinct browsers that ran a sandbox demo (hashed cookie, no IP) | `/` live stats strip, `GET /api/stats`, `/guard` audit log, GitHub repository |
 | Product quality | Full web app: fund, virtual card controls, Spend Guard, benchmarks, MCP, sandbox | `/`, `/fund`, `/card`, `/guard`, `/sandbox`, `/benchmarks`, `/mcp`; `npm test` |
 | Depth of Vibed white-label | Pricing, payment order, virtual card lookup, webhook HMAC verification, freeze/unfreeze, verification codes | `src/lib/vibed/`, `src/app/api/webhooks/vibed/route.ts`, `src/app/api/cards/`, `tests/` |
 | Use of Solana | Exact-output settlement to Solana USDC `pay_address`; live 8-chain Relay quotes | `/benchmarks` Part A, `benchmarks/latest.json`, `src/lib/relay/`, `/api/telemetry` |

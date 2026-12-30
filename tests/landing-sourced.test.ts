@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LandingView } from "@/components/views/LandingView";
 import { AppShell } from "@/components/AppShell";
-import { HERO_PROOF_STATS, landingLiveStats } from "@/lib/site-stats";
+import { HERO_PROOF_LINE, HERO_PROOF_STATS, landingLiveStats } from "@/lib/site-stats";
+import { SITE_URL, VOTE_URL } from "@/lib/site-links";
 import latest from "../benchmarks/latest.json";
 import testsJson from "../tests.json";
 
@@ -31,11 +32,36 @@ describe("landing sourced hero stats and samples", () => {
     const html = renderToStaticMarkup(createElement(LandingView));
     const text = stripMarkup(html);
 
-    expect(text).toContain("The Solana virtual card that freezes itself.");
-    expect(text).toContain("Fund it from 8 chains in one transfer");
-    expect(text).toContain("card-testing charges, unknown merchants, rapid bursts or overspending");
-    expect(text).toContain("Watch the 50s demo");
-    expect(html).toContain('src="/stackcard-ad.mp4"');
+    expect(text).toContain("The virtual card that freezes itself.");
+    expect(text).toContain("Solana USDC · fund from 8 chains");
+    expect(text).toContain(
+      "Pay with USDC or USDT from the chain you already hold. If a charge looks like card testing, a stranger, a burst or overspending, Spend Guard freezes the card and tells you why.",
+    );
+    expect(text).toContain("Get a virtual card");
+    expect(text).toContain("Watch it freeze in 50 seconds");
+    expect(text).toContain("Try it free — no card, no money");
+    expect(html).toContain('href="/fund"');
+    expect(html).toContain('href="/sandbox"');
+
+    const fraudCategories = ["micro_probe", "merchant_drift", "velocity_burst", "cap_breaches"];
+    const category = (id: string) =>
+      latest.part_b.categories.find((item) => item.id === id)!;
+    const fraudFrozen = fraudCategories.reduce(
+      (sum, id) => sum + category(id).success_count,
+      0,
+    );
+    const fraudTotal = fraudCategories.reduce(
+      (sum, id) => sum + category(id).labeled_cases,
+      0,
+    );
+    const benign = category("benign");
+    const benignObserved = benign.observed as unknown as Record<string, number>;
+    const expectedProofLine = `Spend Guard froze ${fraudFrozen}/${fraudTotal} simulated fraud charges and ${benignObserved.false_freezes}/${benign.labeled_cases} normal ones · ${latest.part_a.summary.chains_verified}/${latest.part_a.summary.chains_total} chains quote live · AI agents get capped cards through MCP without seeing the card number.`;
+    expect(HERO_PROOF_LINE).toBe(expectedProofLine);
+    expect(text).toContain(expectedProofLine);
+
+    expect(html).toContain('src="/stackcard-ad-web.mp4"');
+    expect(html).toContain('poster="/stackcard-ad-poster.jpg"');
     expect(html).toMatch(/<video[^>]*controls/);
     expect(html).toMatch(/<video[^>]*preload="none"/);
     expect(html).not.toMatch(/<video[^>]*autoplay/);
@@ -78,7 +104,7 @@ describe("landing sourced hero stats and samples", () => {
     ).toEqual([
       {
         key: "sandboxVisitors",
-        label: "People who tried the sandbox",
+        label: "Sandbox tries",
         value: 2,
       },
     ]);
@@ -92,7 +118,7 @@ describe("landing sourced hero stats and samples", () => {
 });
 
 describe("site footer", () => {
-  it("shows Share on X and GitHub links on every route, and Vote only when configured", () => {
+  it("shows Share on X, GitHub, and Vote links on every route", () => {
     const html = renderToStaticMarkup(
       createElement(AppShell, null, createElement("div", null, "content")),
     );
@@ -110,7 +136,10 @@ describe("site footer", () => {
     expect(decoded).not.toContain("%40stackcard");
     expect(decoded).toContain("https://github.com/drizzy765/StackCard");
     expect(decoded).toContain("GitHub");
-    expect(decoded).not.toContain("Vote for StackCard");
+    expect(decoded).toContain("Relay quotes live · Vibed sandbox");
+    expect(decoded).not.toContain("Solana Mainnet");
+    expect(decoded).toContain("Vote for StackCard");
+    expect(decoded).toContain(VOTE_URL);
 
     vi.stubEnv("NEXT_PUBLIC_VOTE_URL", "https://example.com/vote");
     const withVote = renderToStaticMarkup(
@@ -118,5 +147,7 @@ describe("site footer", () => {
     );
     expect(withVote).toContain("https://example.com/vote");
     expect(withVote).toContain("Vote for StackCard");
+    expect(withVote).not.toContain(VOTE_URL);
+    expect(SITE_URL).toBe("https://stackcard-one.vercel.app");
   });
 });

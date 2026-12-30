@@ -42,4 +42,17 @@ describe("robots and sitemap", () => {
     expect(buffer.length).toBeGreaterThan(0);
     expect(buffer.subarray(4, 8).toString("ascii")).toBe("ftyp");
   });
+
+  it("ships the compressed web video under 3 MB with a poster image", () => {
+    const videoPath = path.join(process.cwd(), "public", "stackcard-ad-web.mp4");
+    expect(existsSync(videoPath)).toBe(true);
+    const buffer = readFileSync(videoPath);
+    expect(buffer.subarray(4, 8).toString("ascii")).toBe("ftyp");
+    expect(buffer.length).toBeLessThan(3 * 1024 * 1024);
+
+    const posterPath = path.join(process.cwd(), "public", "stackcard-ad-poster.jpg");
+    expect(existsSync(posterPath)).toBe(true);
+    const poster = readFileSync(posterPath);
+    expect(poster.subarray(0, 2).toString("hex")).toBe("ffd8");
+  });
 });

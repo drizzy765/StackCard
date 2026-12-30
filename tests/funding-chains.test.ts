@@ -120,7 +120,9 @@ describe("/fund 8-chain picker with benchmark costs", () => {
     expect(text).toContain("your refund address receives funds");
     expect(text).toContain("the order stays open and no funds have moved");
     expect(text).toContain("payment.completed");
-    expect(text).toContain("freezes the virtual card instantly");
+    expect(text).toContain(
+      "the virtual card is frozen right after the charge that trips a rule, so the next charges are blocked",
+    );
     expect(text).toContain(
       "Estimated total excludes the Relay bridge fee shown in the live quote.",
     );
